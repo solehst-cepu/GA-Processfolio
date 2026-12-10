@@ -13,9 +13,13 @@ Atur variabel berikut di Dashboard Vercel (**Project Settings → Environment Va
 
 1. Push seluruh kode ke repository GitHub Sekolah Lazuardi.
 2. Buka [vercel.com](https://vercel.com), klik **Add New Project**, lalu pilih repository tersebut.
-3. Framework preset akan terdeteksi sebagai **Vite**. Pastikan Build Command adalah `npm run build` dan Output Directory adalah `dist` (atau gunakan konfigurasi Express full-stack sesuai target hosting).
-4. Tambahkan URL domain Vercel (`https://*.vercel.app`) ke **Authorized JavaScript Origins** di Google Cloud Console & Firebase Authentication Authorized Domains.
-5. Klik **Deploy**.
+3. Framework preset akan terdeteksi sebagai **Vite**. Pastikan Build Command adalah `npm run build`, Output Directory adalah `dist`, dan Serverless Function `/api/index.ts` otomatis aktif sesuai konfigurasi `vercel.json`.
+4. **WAJIB untuk mengatasi error `auth/unauthorized-domain`**:
+   - Firebase Authentication **tidak mendukung wildcard** seperti `*.vercel.app`.
+   - Buka **Firebase Console** (`https://console.firebase.google.com/project/gen-lang-client-0927523307/authentication/settings`) → tab **Settings** → **Authorized domains** → klik **Add domain**.
+   - Masukkan nama domain persis aplikasi Vercel Anda (misal `lazuardi-ga-processfolio.vercel.app` atau custom domain sekolah, **tanpa** `https://`). Jika memakai URL preview Vercel, tambahkan juga domain preview tersebut atau gunakan domain produksi tetap.
+   - *(Opsional)* Jika diperlukan, tambahkan juga origin `https://domain-vercel-anda.vercel.app` di **Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client ID → Authorized JavaScript origins**.
+5. Klik **Deploy** (atau refresh halaman Vercel setelah domain ditambahkan — perubahan di Firebase berlaku dalam ±1 menit).
 
 ## 3. Langkah Deploy Google Apps Script Backend (Opsional / Mandiri)
 

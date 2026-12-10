@@ -104,7 +104,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-800"
                 >
                   <p className="font-semibold">Akses Tidak Dapat Diproses</p>
-                  <p className="mt-1 text-xs leading-relaxed">{errorMessage}</p>
+                  <p className="mt-1 text-xs leading-relaxed whitespace-pre-line">{errorMessage}</p>
                 </div>
               )}
 

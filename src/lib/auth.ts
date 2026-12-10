@@ -45,6 +45,40 @@ export const initAuth = (
   });
 };
 
+function formatFirebaseAuthError(err: unknown): Error {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+
+  if (code === 'auth/unauthorized-domain' || rawMessage.includes('auth/unauthorized-domain')) {
+    const hostname = typeof window !== 'undefined' ? window.location.hostname : '(domain tidak diketahui)';
+    return new Error(
+      `Domain "${hostname}" belum didaftarkan di Firebase Authentication (auth/unauthorized-domain).\n` +
+        `Solusi: Buka Firebase Console → Project "${firebaseConfig.projectId}" → Authentication → Settings → Authorized domains, lalu klik "Add domain" dan masukkan "${hostname}" (tanpa https:// dan tanpa wildcard *).`
+    );
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return new Error(
+      'Popup login diblokir oleh browser. Izinkan popup untuk situs ini lalu coba masuk kembali.'
+    );
+  }
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return new Error('Jendela login Google ditutup sebelum proses selesai. Silakan coba lagi.');
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return new Error(
+      'Provider Google Sign-In belum diaktifkan di Firebase Console → Authentication → Sign-in method.'
+    );
+  }
+
+  return err instanceof Error ? err : new Error(rawMessage || 'Gagal masuk dengan Google.');
+}
+
 export const googleSignIn = async (): Promise<{ user: User; accessToken: string }> => {
   try {
     isSigningIn = true;
@@ -55,6 +89,8 @@ export const googleSignIn = async (): Promise<{ user: User; accessToken: string 
     }
     cachedAccessToken = credential.accessToken;
     return { user: result.user, accessToken: cachedAccessToken };
+  } catch (err) {
+    throw formatFirebaseAuthError(err);
   } finally {
     isSigningIn = false;
   }
