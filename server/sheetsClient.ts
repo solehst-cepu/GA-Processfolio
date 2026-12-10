@@ -1,0 +1,1103 @@
+import {
+  DRIVE_ROOT_FOLDER_NAME,
+  DRIVE_SUBFOLDERS,
+  SPREADSHEET_TITLE,
+  WORKSHEET_SCHEMAS,
+  type AuditLogRecord,
+  type BusinessProcessRecord,
+  type EmployeeAssignmentRecord,
+  type JobDescriptionRecord,
+  type PositionRecord,
+  type ProcessFlowchartRecord,
+  type ProcessStakeholderRecord,
+  type ProcessStepRecord,
+  type RoleRecord,
+  type UnitRecord,
+  type UserRecord,
+} from '../shared/schema.ts';
+import {
+  getMasterCache,
+  invalidateSpreadsheetCache,
+  sanitizeCellValue,
+  setMasterCache,
+  withSheetLock,
+} from './security.ts';
+
+const SHEETS_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
+const DRIVE_BASE = 'https://www.googleapis.com/drive/v3/files';
+
+async function googleFetch<T>(url: string, accessToken: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Google API error (${res.status}): ${text}`);
+  }
+  return (await res.json()) as T;
+}
+
+interface DriveFilesResponse {
+  files?: Array<{ id: string; name: string; webViewLink?: string }>;
+}
+
+async function findOrCreateDriveFolder(
+  accessToken: string,
+  folderName: string,
+  parentId?: string
+): Promise<string> {
+  const qParts = [
+    `name = '${folderName.replace(/'/g, "\\'")}'`,
+    `mimeType = 'application/vnd.google-apps.folder'`,
+    'trashed = false',
+  ];
+  if (parentId) {
+    qParts.push(`'${parentId}' in parents`);
+  }
+
+  const query = encodeURIComponent(qParts.join(' and '));
+  const search = await googleFetch<DriveFilesResponse>(
+    `${DRIVE_BASE}?q=${query}&fields=files(id,name)&pageSize=5`,
+    accessToken
+  );
+
+  if (search.files && search.files.length > 0) {
+    return search.files[0].id;
+  }
+
+  const body: Record<string, unknown> = {
+    name: folderName,
+    mimeType: 'application/vnd.google-apps.folder',
+  };
+  if (parentId) {
+    body.parents = [parentId];
+  }
+
+  const created = await googleFetch<{ id: string }>(DRIVE_BASE, accessToken, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  return created.id;
+}
+
+export async function ensureDriveStructure(accessToken: string): Promise<{
+  rootFolderId: string;
+  folderMap: Record<string, string>;
+}> {
+  const rootFolderId = await findOrCreateDriveFolder(accessToken, DRIVE_ROOT_FOLDER_NAME);
+  const folderMap: Record<string, string> = {};
+
+  for (const sub of DRIVE_SUBFOLDERS) {
+    const id = await findOrCreateDriveFolder(accessToken, sub.folderName, rootFolderId);
+    folderMap[sub.key] = id;
+  }
+
+  return { rootFolderId, folderMap };
+}
+
+export async function findExistingSpreadsheet(accessToken: string): Promise<{
+  id: string;
+  url: string;
+} | null> {
+  const query = encodeURIComponent(
+    `name = '${SPREADSHEET_TITLE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`
+  );
+  const res = await googleFetch<DriveFilesResponse>(
+    `${DRIVE_BASE}?q=${query}&fields=files(id,name,webViewLink)&pageSize=5`,
+    accessToken
+  );
+  if (res.files && res.files.length > 0) {
+    return {
+      id: res.files[0].id,
+      url: res.files[0].webViewLink || `https://docs.google.com/spreadsheets/d/${res.files[0].id}`,
+    };
+  }
+  return null;
+}
+
+interface SpreadsheetMetadata {
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  properties: { title: string };
+  sheets: Array<{
+    properties: {
+      sheetId: number;
+      title: string;
+      index: number;
+    };
+  }>;
+}
+
+export async function getSpreadsheetMetadata(
+  accessToken: string,
+  spreadsheetId: string
+): Promise<SpreadsheetMetadata> {
+  return googleFetch<SpreadsheetMetadata>(
+    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}?fields=spreadsheetId,spreadsheetUrl,properties.title,sheets.properties(sheetId,title,index)`,
+    accessToken
+  );
+}
+
+export async function batchGetSheets(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetNames: string[]
+): Promise<Record<string, Record<string, string>[]>> {
+  const ranges = sheetNames.map((n) => `ranges=${encodeURIComponent(`'${n}'!A1:AZ2000`)}`).join('&');
+  const res = await googleFetch<{
+    valueRanges?: Array<{ range: string; values?: string[][] }>;
+  }>(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchGet?${ranges}`, accessToken);
+
+  const output: Record<string, Record<string, string>[]> = {};
+  const schemaMap = new Map(WORKSHEET_SCHEMAS.map((s) => [s.name, s.headers]));
+
+  sheetNames.forEach((name, idx) => {
+    const rows = res.valueRanges?.[idx]?.values ?? [];
+    if (rows.length <= 1) {
+      output[name] = [];
+      return;
+    }
+    const headers = rows[0].length > 0 ? rows[0] : (schemaMap.get(name) ?? []);
+    const records: Record<string, string>[] = [];
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || row.every((cell) => !String(cell ?? '').trim())) continue;
+      const obj: Record<string, string> = {};
+      headers.forEach((h, colIdx) => {
+        obj[h] = row[colIdx] !== undefined ? String(row[colIdx]) : '';
+      });
+      records.push(obj);
+    }
+    output[name] = records;
+  });
+
+  return output;
+}
+
+export async function readSheetObjects<T = Record<string, string>>(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  useCache = false
+): Promise<T[]> {
+  const cacheKey = `${spreadsheetId}:${sheetName}`;
+  if (useCache) {
+    const cached = getMasterCache<T[]>(cacheKey);
+    if (cached) return cached;
+  }
+
+  const data = await batchGetSheets(accessToken, spreadsheetId, [sheetName]);
+  const rows = (data[sheetName] ?? []) as unknown as T[];
+  if (useCache) {
+    setMasterCache(cacheKey, rows, 30_000);
+  }
+  return rows;
+}
+
+async function getActualHeaders(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  fallbackHeaders: string[]
+): Promise<string[]> {
+  const cacheKey = `${spreadsheetId}:HEADERS:${sheetName}`;
+  const cached = getMasterCache<string[]>(cacheKey);
+  if (cached && cached.length > 0) return cached;
+
+  const res = await googleFetch<{ values?: string[][] }>(
+    `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1:AZ1`)}`,
+    accessToken
+  );
+  const actual = res.values?.[0]?.filter((h) => String(h ?? '').trim() !== '') ?? [];
+  const resolved = actual.length > 0 ? actual : fallbackHeaders;
+  setMasterCache(cacheKey, resolved, 30_000);
+  return resolved;
+}
+
+export async function appendSheetRows(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  headers: string[],
+  objects: Record<string, unknown>[]
+): Promise<void> {
+  if (objects.length === 0) return;
+
+  await withSheetLock(spreadsheetId, async () => {
+    const actualHeaders = await getActualHeaders(accessToken, spreadsheetId, sheetName, headers);
+    const values = objects.map((obj) => actualHeaders.map((h) => sanitizeCellValue(obj[h])));
+
+    await googleFetch(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1`)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({ values }),
+      }
+    );
+    invalidateSpreadsheetCache(spreadsheetId);
+  });
+}
+
+export async function updateSheetRowById(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  idColumn: string,
+  targetId: string,
+  patch: Record<string, unknown>
+): Promise<Record<string, string>> {
+  const schema = WORKSHEET_SCHEMAS.find((s) => s.name === sheetName);
+  if (!schema) throw new Error(`Worksheet ${sheetName} tidak ditemukan pada skema.`);
+
+  return withSheetLock(spreadsheetId, async () => {
+    const res = await googleFetch<{ values?: string[][] }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1:AZ2000`)}`,
+      accessToken
+    );
+
+    const rows = res.values ?? [];
+    if (rows.length < 2) {
+      throw new Error(`Data pada worksheet ${sheetName} kosong.`);
+    }
+
+    const headers = rows[0];
+    const idIdx = headers.indexOf(idColumn);
+    if (idIdx === -1) {
+      throw new Error(`Kolom kunci ${idColumn} tidak ditemukan di ${sheetName}.`);
+    }
+
+    let targetRowIndex = -1;
+    for (let i = 1; i < rows.length; i++) {
+      if ((rows[i][idIdx] ?? '').trim() === targetId.trim()) {
+        targetRowIndex = i;
+        break;
+      }
+    }
+
+    if (targetRowIndex === -1) {
+      throw new Error(`Record ${targetId} tidak ditemukan pada ${sheetName}.`);
+    }
+
+    const existingRow = rows[targetRowIndex];
+    const mergedObj: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      const currentVal = existingRow[idx] ?? '';
+      mergedObj[h] = patch[h] !== undefined ? String(patch[h]) : String(currentVal);
+    });
+
+    const rowNumber = targetRowIndex + 1;
+    const rowValues = headers.map((h) => sanitizeCellValue(mergedObj[h]));
+
+    await googleFetch(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A${rowNumber}`)}?valueInputOption=USER_ENTERED`,
+      accessToken,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ values: [rowValues] }),
+      }
+    );
+
+    invalidateSpreadsheetCache(spreadsheetId);
+    return mergedObj;
+  });
+}
+
+export async function replaceRowsByField(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  matchField: string,
+  matchValue: string,
+  newObjects: Record<string, unknown>[]
+): Promise<void> {
+  const schema = WORKSHEET_SCHEMAS.find((s) => s.name === sheetName);
+  if (!schema) throw new Error(`Worksheet ${sheetName} tidak ditemukan.`);
+
+  await withSheetLock(spreadsheetId, async () => {
+    const res = await googleFetch<{ values?: string[][] }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1:AZ2000`)}`,
+      accessToken
+    );
+
+    const rows = res.values ?? [];
+    const headers = rows[0]?.length ? rows[0] : schema.headers;
+    const matchIdx = headers.indexOf(matchField);
+
+    const preservedRows: string[][] = [];
+    for (let i = 1; i < rows.length; i++) {
+      const row = rows[i];
+      if (!row || row.every((c) => !String(c ?? '').trim())) continue;
+      if (matchIdx !== -1 && (row[matchIdx] ?? '').trim() === matchValue.trim()) {
+        continue;
+      }
+      preservedRows.push(headers.map((_, colIdx) => String(row[colIdx] ?? '')));
+    }
+
+    const appendedRows = newObjects.map((obj) => headers.map((h) => sanitizeCellValue(obj[h])));
+    const allValues = [headers, ...preservedRows, ...appendedRows];
+
+    await googleFetch(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1:AZ2000`)}:clear`,
+      accessToken,
+      { method: 'POST' }
+    );
+
+    await googleFetch(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1`)}?valueInputOption=USER_ENTERED`,
+      accessToken,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ values: allValues }),
+      }
+    );
+
+    invalidateSpreadsheetCache(spreadsheetId);
+  });
+}
+
+export function generateNextId(prefix: string, existingIds: string[]): string {
+  let maxNum = 0;
+  const regex = new RegExp(`^${prefix}-(\\d+)$`);
+  for (const id of existingIds) {
+    const m = regex.exec(id.trim());
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  const next = maxNum + 1;
+  return `${prefix}-${String(next).padStart(4, '0')}`;
+}
+
+export async function writeAuditLog(
+  accessToken: string,
+  spreadsheetId: string,
+  params: {
+    actorUserId: string;
+    actorEmail: string;
+    actorRole: string;
+    action: string;
+    entityType: string;
+    entityId: string;
+    unitId?: string;
+    summary: string;
+    details?: Record<string, unknown>;
+  }
+): Promise<void> {
+  const schema = WORKSHEET_SCHEMAS.find((s) => s.name === 'AUDIT_LOGS')!;
+  const logId = `LOG-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
+  const row: AuditLogRecord = {
+    log_id: logId,
+    timestamp: new Date().toISOString(),
+    actor_user_id: params.actorUserId,
+    actor_email: params.actorEmail,
+    actor_role: params.actorRole,
+    action: params.action,
+    entity_type: params.entityType,
+    entity_id: params.entityId,
+    unit_id: params.unitId ?? '',
+    summary: params.summary,
+    details_json: JSON.stringify(params.details ?? {}),
+  };
+
+  await appendSheetRows(accessToken, spreadsheetId, 'AUDIT_LOGS', schema.headers, [
+    row as unknown as Record<string, unknown>,
+  ]);
+}
+
+export async function initializeDatabaseAndDrive(
+  accessToken: string,
+  actorEmail: string,
+  actorName: string,
+  existingSpreadsheetId?: string | null
+): Promise<{
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  driveRootFolderId: string;
+  createdSheets: string[];
+  seededSheets: string[];
+}> {
+  const { rootFolderId, folderMap } = await ensureDriveStructure(accessToken);
+
+  let spreadsheetId = existingSpreadsheetId?.trim() || '';
+  let spreadsheetUrl = '';
+
+  if (!spreadsheetId) {
+    const found = await findExistingSpreadsheet(accessToken);
+    if (found) {
+      spreadsheetId = found.id;
+      spreadsheetUrl = found.url;
+    }
+  }
+
+  if (!spreadsheetId) {
+    const created = await googleFetch<SpreadsheetMetadata>(SHEETS_BASE, accessToken, {
+      method: 'POST',
+      body: JSON.stringify({
+        properties: {
+          title: SPREADSHEET_TITLE,
+          locale: 'en_US',
+          timeZone: 'Asia/Jakarta',
+        },
+        sheets: WORKSHEET_SCHEMAS.map((s) => ({
+          properties: {
+            title: s.name,
+            gridProperties: { frozenRowCount: 1 },
+          },
+        })),
+      }),
+    });
+    spreadsheetId = created.spreadsheetId;
+    spreadsheetUrl = created.spreadsheetUrl;
+  }
+
+  return withSheetLock(spreadsheetId, async () => {
+    const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+    spreadsheetUrl = meta.spreadsheetUrl || `https://docs.google.com/spreadsheets/d/${spreadsheetId}`;
+    const existingTitles = new Set(meta.sheets.map((s) => s.properties.title));
+
+    const addSheetRequests = WORKSHEET_SCHEMAS.filter((s) => !existingTitles.has(s.name)).map((s) => ({
+      addSheet: {
+        properties: {
+          title: s.name,
+          gridProperties: { frozenRowCount: 1 },
+        },
+      },
+    }));
+
+    const createdSheets: string[] = addSheetRequests.map((r) => r.addSheet.properties.title);
+
+    if (addSheetRequests.length > 0) {
+      await googleFetch(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ requests: addSheetRequests }),
+      });
+    }
+
+    const updatedMeta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+    const sheetIdByTitle = new Map(updatedMeta.sheets.map((s) => [s.properties.title, s.properties.sheetId]));
+
+    // Check existing headers/rows across all 17 worksheets in one batchGet
+    const allNames = WORKSHEET_SCHEMAS.map((s) => s.name);
+    const currentData = await batchGetSheets(accessToken, spreadsheetId, allNames);
+
+    // Ensure row 1 headers exist and append any newly introduced Phase 2 columns safely
+    const rawRanges = allNames.map((n) => `ranges=${encodeURIComponent(`'${n}'!A1:AZ2`)}`).join('&');
+    const rawRes = await googleFetch<{ valueRanges?: Array<{ values?: string[][] }> }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchGet?${rawRanges}`,
+      accessToken
+    );
+
+    const headerUpdates: Array<{ range: string; values: string[][] }> = [];
+    const formatRequests: Array<Record<string, unknown>> = [];
+    const actualHeaderMap = new Map<string, string[]>();
+
+    WORKSHEET_SCHEMAS.forEach((schema, idx) => {
+      const existingRows = rawRes.valueRanges?.[idx]?.values ?? [];
+      const currentRow1 = (existingRows[0] ?? []).map((c) => String(c ?? '').trim()).filter(Boolean);
+
+      if (currentRow1.length === 0) {
+        headerUpdates.push({
+          range: `'${schema.name}'!A1`,
+          values: [schema.headers],
+        });
+        actualHeaderMap.set(schema.name, schema.headers);
+      } else {
+        const existingSet = new Set(currentRow1);
+        const missing = schema.headers.filter((h) => !existingSet.has(h));
+        const mergedHeaders = [...currentRow1, ...missing];
+        if (missing.length > 0) {
+          headerUpdates.push({
+            range: `'${schema.name}'!A1`,
+            values: [mergedHeaders],
+          });
+        }
+        actualHeaderMap.set(schema.name, mergedHeaders);
+      }
+
+      const sid = sheetIdByTitle.get(schema.name);
+      const finalLen = actualHeaderMap.get(schema.name)?.length || schema.headers.length;
+      if (sid !== undefined && (existingRows.length === 0 || createdSheets.includes(schema.name))) {
+        formatRequests.push({
+          repeatCell: {
+            range: {
+              sheetId: sid,
+              startRowIndex: 0,
+              endRowIndex: 1,
+              startColumnIndex: 0,
+              endColumnIndex: finalLen,
+            },
+            cell: {
+              userEnteredFormat: {
+                backgroundColor: { red: 0.078, green: 0.325, blue: 0.176 },
+                textFormat: {
+                  foregroundColor: { red: 1, green: 1, blue: 1 },
+                  bold: true,
+                },
+              },
+            },
+            fields: 'userEnteredFormat(backgroundColor,textFormat)',
+          },
+        });
+      }
+    });
+
+    if (headerUpdates.length > 0) {
+      await googleFetch(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: headerUpdates,
+        }),
+      });
+    }
+
+    if (formatRequests.length > 0) {
+      await googleFetch(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ requests: formatRequests }),
+      });
+    }
+
+    // Seed initial data ONLY for empty worksheets (non-destructive)
+    const now = new Date().toISOString();
+    const seededSheets: string[] = [];
+    const seedPayloads: Array<{ sheet: string; rows: Record<string, unknown>[] }> = [];
+
+    if ((currentData['ROLES'] ?? []).length === 0) {
+      const roles: RoleRecord[] = [
+        {
+          role_id: 'ROL-0001',
+          role_code: 'SUPER_ADMIN',
+          role_name: 'Super Admin',
+          description: 'Akses penuh sistem, kelola pengguna, unit, jabatan, konfigurasi database, dan audit.',
+          permissions_json: JSON.stringify(['*']),
+          status: 'Aktif',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          role_id: 'ROL-0002',
+          role_code: 'GA_MANAGER',
+          role_name: 'GA Manager',
+          description: 'Monitoring lintas 6 unit, review & approval SOP, pemantauan KPI, evaluasi, dan laporan.',
+          permissions_json: JSON.stringify(['dashboard:all', 'units:read', 'sop:approve', 'kpi:read', 'evaluation:write']),
+          status: 'Aktif',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          role_id: 'ROL-0003',
+          role_code: 'UNIT_HEAD',
+          role_name: 'Unit Head',
+          description: 'Mengelola data unit sendiri, job description, proses bisnis, SOP, KPI, verifikasi staff, dan evaluasi.',
+          permissions_json: JSON.stringify(['unit:manage_own', 'worklog:verify', 'sop:manage_own', 'kpi:manage_own']),
+          status: 'Aktif',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          role_id: 'ROL-0004',
+          role_code: 'STAFF',
+          role_name: 'Staff',
+          description: 'Melihat job description & SOP unit, mengisi work logs, checklist pekerjaan, dan unggah evidence.',
+          permissions_json: JSON.stringify(['unit:read_own', 'worklog:write_own', 'evidence:upload']),
+          status: 'Aktif',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+      ];
+      seedPayloads.push({ sheet: 'ROLES', rows: roles as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['UNITS'] ?? []).length === 0) {
+      const unitDefinitions: Array<{
+        unit_id: string;
+        unit_code: string;
+        unit_name: string;
+        folderKey: string;
+        head_user_id: string;
+        description: string;
+      }> = [
+        {
+          unit_id: 'UNT-0001',
+          unit_code: 'SEC',
+          unit_name: 'Security',
+          folderKey: 'SECURITY',
+          head_user_id: 'USR-0003',
+          description: 'Pengamanan area sekolah, kontrol akses tamu, patroli berkala, dan kesiapsiagaan darurat.',
+        },
+        {
+          unit_id: 'UNT-0002',
+          unit_code: 'RES',
+          unit_name: 'Resources',
+          folderKey: 'RESOURCES',
+          head_user_id: 'USR-0004',
+          description: 'Pengelolaan sarana prasarana, inventaris aset, pemeliharaan gedung, dan logistik kebersihan.',
+        },
+        {
+          unit_id: 'UNT-0003',
+          unit_code: 'DRV',
+          unit_name: 'Driver & Transportation',
+          folderKey: 'DRIVER_TRANSPORTATION',
+          head_user_id: 'USR-0005',
+          description: 'Operasional kendaraan dinas sekolah, penjadwalan driver, perawatan armada, dan BBM.',
+        },
+        {
+          unit_id: 'UNT-0004',
+          unit_code: 'IT',
+          unit_name: 'Information Technology',
+          folderKey: 'IT',
+          head_user_id: 'USR-0006',
+          description: 'Infrastruktur jaringan, perangkat pembelajaran, helpdesk TIK, dan keamanan data sekolah.',
+        },
+        {
+          unit_id: 'UNT-0005',
+          unit_code: 'KLM',
+          unit_name: 'Kantin & Lazmart',
+          folderKey: 'KANTIN_LAZMART',
+          head_user_id: 'USR-0007',
+          description: 'Layanan konsumsi sehat siswa/guru, pengawasan higienitas kantin, dan operasional Lazmart.',
+        },
+        {
+          unit_id: 'UNT-0006',
+          unit_code: 'AJS',
+          unit_name: 'Antar Jemput Sekolah',
+          folderKey: 'ANTAR_JEMPUT',
+          head_user_id: 'USR-0008',
+          description: 'Koordinasi rute antar jemput siswa, absensi naik-turun armada, dan komunikasi orang tua.',
+        },
+      ];
+
+      const units: UnitRecord[] = unitDefinitions.map((u) => ({
+        unit_id: u.unit_id,
+        unit_code: u.unit_code,
+        unit_name: u.unit_name,
+        head_user_id: u.head_user_id,
+        drive_folder_id: folderMap[u.folderKey] || '',
+        description: u.description,
+        status: 'Aktif',
+        created_at: now,
+        created_by: actorEmail,
+        updated_at: now,
+        updated_by: actorEmail,
+      }));
+      seedPayloads.push({ sheet: 'UNITS', rows: units as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['POSITIONS'] ?? []).length === 0) {
+      const positions: PositionRecord[] = [
+        { position_id: 'POS-0001', unit_id: 'UNT-0002', position_code: 'GA-MGR', position_name: 'GA Manager', level: 'Manager', reports_to_position_id: '', purpose: 'Memimpin dan mengawasi seluruh operasi 6 unit General Affairs Sekolah Lazuardi.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0002', unit_id: 'UNT-0001', position_code: 'SEC-HEAD', position_name: 'Kepala Unit Security', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Memastikan keamanan, ketertiban, dan kesiapsiagaan area sekolah 24 jam.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0003', unit_id: 'UNT-0001', position_code: 'SEC-STF', position_name: 'Petugas Security Shift', level: 'Staff', reports_to_position_id: 'POS-0002', purpose: 'Melaksanakan patroli berkala, kontrol akses tamu, dan penjagaan gerbang.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0004', unit_id: 'UNT-0002', position_code: 'RES-HEAD', position_name: 'Kepala Unit Resources', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengelola sarana prasarana, logistik, inventaris, dan pemeliharaan gedung.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0005', unit_id: 'UNT-0002', position_code: 'RES-STF', position_name: 'Teknisi Sarana & Aset', level: 'Staff', reports_to_position_id: 'POS-0004', purpose: 'Melakukan pemeliharaan preventif, perbaikan ringan, dan pencatatan inventaris.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0006', unit_id: 'UNT-0003', position_code: 'DRV-HEAD', position_name: 'Koordinator Driver & Transport', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengatur jadwal perjalanan dinas, kelaikan armada, dan koordinasi driver.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0007', unit_id: 'UNT-0003', position_code: 'DRV-STF', position_name: 'Driver Operasional', level: 'Staff', reports_to_position_id: 'POS-0006', purpose: 'Mengemudikan kendaraan operasional sekolah secara aman dan tepat waktu.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0008', unit_id: 'UNT-0004', position_code: 'IT-HEAD', position_name: 'Kepala Unit IT', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Menjaga ketersediaan infrastruktur jaringan, sistem, dan layanan TIK sekolah.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0009', unit_id: 'UNT-0004', position_code: 'IT-STF', position_name: 'IT Support Sekolah', level: 'Staff', reports_to_position_id: 'POS-0008', purpose: 'Menangani tiket gangguan perangkat kelas, jaringan, dan dukungan guru.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0010', unit_id: 'UNT-0005', position_code: 'KLM-HEAD', position_name: 'Kepala Unit Kantin & Lazmart', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengawasi layanan pangan sehat kantin, kebersihan dapur, dan operasional Lazmart.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0011', unit_id: 'UNT-0005', position_code: 'KLM-STF', position_name: 'Staf Operasional Lazmart', level: 'Staff', reports_to_position_id: 'POS-0010', purpose: 'Melayani transaksi Lazmart, kontrol stok harian, dan inspeksi higienitas.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0012', unit_id: 'UNT-0006', position_code: 'AJS-HEAD', position_name: 'Koordinator Antar Jemput', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengelola rute shuttle siswa, jadwal penjemputan, dan keselamatan penumpang.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0013', unit_id: 'UNT-0006', position_code: 'AJS-STF', position_name: 'Pendamping Rute Antar Jemput', level: 'Staff', reports_to_position_id: 'POS-0012', purpose: 'Mencatat absensi naik-turun siswa dan mendampingi keselamatan selama perjalanan.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+      ];
+      seedPayloads.push({ sheet: 'POSITIONS', rows: positions as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['USERS'] ?? []).length === 0) {
+      const users: UserRecord[] = [
+        {
+          user_id: 'USR-0001',
+          email: actorEmail,
+          full_name: actorName || 'Administrator Lazuardi',
+          role_id: 'ROL-0001',
+          role_code: 'SUPER_ADMIN',
+          unit_id: 'UNT-0004',
+          position_id: 'POS-0008',
+          phone: '08110000001',
+          status: 'Aktif',
+          last_login: now,
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        { user_id: 'USR-0002', email: 'ga.manager@lazuardi.sch.id', full_name: 'Hendra Wijaya', role_id: 'ROL-0002', role_code: 'GA_MANAGER', unit_id: 'UNT-0002', position_id: 'POS-0001', phone: '08110000002', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0003', email: 'head.security@lazuardi.sch.id', full_name: 'Bambang Sutrisno', role_id: 'ROL-0003', role_code: 'UNIT_HEAD', unit_id: 'UNT-0001', position_id: 'POS-0002', phone: '08110000003', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0004', email: 'head.resources@lazuardi.sch.id', full_name: 'Rina Kusuma', role_id: 'ROL-0003', role_code: 'UNIT_HEAD', unit_id: 'UNT-0002', position_id: 'POS-0004', phone: '08110000004', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0005', email: 'head.driver@lazuardi.sch.id', full_name: 'Dedi Setiawan', role_id: 'ROL-0003', role_code: 'UNIT_HEAD', unit_id: 'UNT-0003', position_id: 'POS-0006', phone: '08110000005', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0006', email: 'head.it@lazuardi.sch.id', full_name: 'Fajar Pratama', role_id: 'ROL-0003', role_code: 'UNIT_HEAD', unit_id: 'UNT-0004', position_id: 'POS-0008', phone: '08110000006', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0007', email: 'head.kantin@lazuardi.sch.id', full_name: 'Siti Aminah', role_id: 'ROL-0003', role_code: 'UNIT_HEAD', unit_id: 'UNT-0005', position_id: 'POS-0010', phone: '08110000007', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0008', email: 'head.antarjemput@lazuardi.sch.id', full_name: 'Agus Santoso', role_id: 'ROL-0003', role_code: 'UNIT_HEAD', unit_id: 'UNT-0006', position_id: 'POS-0012', phone: '08110000008', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0009', email: 'staff.security@lazuardi.sch.id', full_name: 'Wahyu Hidayat', role_id: 'ROL-0004', role_code: 'STAFF', unit_id: 'UNT-0001', position_id: 'POS-0003', phone: '08110000009', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0010', email: 'staff.resources@lazuardi.sch.id', full_name: 'Taufik Rahman', role_id: 'ROL-0004', role_code: 'STAFF', unit_id: 'UNT-0002', position_id: 'POS-0005', phone: '08110000010', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0011', email: 'staff.driver@lazuardi.sch.id', full_name: 'Mulyono', role_id: 'ROL-0004', role_code: 'STAFF', unit_id: 'UNT-0003', position_id: 'POS-0007', phone: '08110000011', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0012', email: 'staff.it@lazuardi.sch.id', full_name: 'Nadia Putri', role_id: 'ROL-0004', role_code: 'STAFF', unit_id: 'UNT-0004', position_id: 'POS-0009', phone: '08110000012', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0013', email: 'staff.kantin@lazuardi.sch.id', full_name: 'Dewi Lestari', role_id: 'ROL-0004', role_code: 'STAFF', unit_id: 'UNT-0005', position_id: 'POS-0011', phone: '08110000013', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { user_id: 'USR-0014', email: 'staff.antarjemput@lazuardi.sch.id', full_name: 'Rizky Maulana', role_id: 'ROL-0004', role_code: 'STAFF', unit_id: 'UNT-0006', position_id: 'POS-0013', phone: '08110000014', status: 'Aktif', last_login: '', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+      ];
+      seedPayloads.push({ sheet: 'USERS', rows: users as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['JOB_DESCRIPTIONS'] ?? []).length === 0) {
+      const jds: JobDescriptionRecord[] = [
+        {
+          jd_id: 'JD-0001',
+          position_id: 'POS-0002',
+          unit_id: 'UNT-0001',
+          title: 'Job Description Kepala Unit Security',
+          purpose: 'Menjamin keamanan, ketertiban, dan pengendalian risiko akses di seluruh lingkungan Sekolah Lazuardi.',
+          responsibilities: 'Mengawasi operasional shift pengamanan, mengevaluasi laporan patroli, dan memimpin koordinasi tanggap darurat.',
+          activities: 'Inspeksi pos jaga pagi, verifikasi buku tamu, briefing shift, audit rekaman CCTV.',
+          authority: 'Mengatur jadwal shift security dan memberikan izin masuk tamu khusus sesuai prosedur.',
+          coordination: 'GA Manager, seluruh Kepala Unit, Pimpinan Sekolah, dan aparat kewilayahan.',
+          outputs: 'Laporan Keamanan Harian, Jadwal Shift Bulanan, Berita Acara Insiden.',
+          routine_duties: 'Briefing tim security pagi & pengecekan log akses tamu harian.',
+          periodic_duties: 'Evaluasi kepatuhan patroli mingguan dan simulasi tanggap darurat semesteran.',
+          incidental_duties: 'Penanganan keadaan darurat, pengamanan acara besar sekolah, dan investigasi awal insiden.',
+          decision_limits: 'Persetujuan pergantian shift internal; penutupan akses darurat dilaporkan ke GA Manager.',
+          coordination_authority: 'Berkoordinasi langsung dengan koordinator acara sekolah dan pihak keamanan eksternal.',
+          superior_relation: 'GA Manager (POS-0001)',
+          subordinate_relation: 'Petugas Security Shift (POS-0003)',
+          internal_relation: 'Resources, Driver, Antar Jemput, Kepala Sekolah, Guru Piket',
+          external_relation: 'Tamu sekolah, orang tua siswa, Polsek/Damkar setempat',
+          quality_standards: 'Zero Security Incident, 100% kelengkapan registrasi tamu, respons darurat <= 3 menit.',
+          work_frequency: 'Daily',
+          version: '1.0',
+          approved_by: 'USR-0002',
+          approved_at: now,
+          history_json: JSON.stringify([{ version: '1.0', date: now, actor: actorEmail, note: 'Dokumen standar awal' }]),
+          status: 'Approved',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          jd_id: 'JD-0002',
+          position_id: 'POS-0004',
+          unit_id: 'UNT-0002',
+          title: 'Job Description Kepala Unit Resources',
+          purpose: 'Mengelola ketersediaan sarana prasarana, logistik, seragam, dan pemeliharaan gedung sekolah secara efisien.',
+          responsibilities: 'Merencanakan pemeliharaan preventif, mengontrol stok logistik & seragam, serta memantau SLA perbaikan.',
+          activities: 'Inspeksi fasilitas kelas, review tiket perbaikan sarana, audit inventaris aset.',
+          authority: 'Menyetujui pengeluaran stok logistik rutin dan penugasan teknisi perbaikan.',
+          coordination: 'GA Manager, Security, IT, vendor pemeliharaan gedung.',
+          outputs: 'Laporan Pemeliharaan Sarana, Kartu Inventaris Aset, Rekap Stok Seragam.',
+          routine_duties: 'Monitoring tiket perbaikan harian dan pemeriksaan kesiapan ruang kelas.',
+          periodic_duties: 'Stock opname inventaris bulanan dan perawatan berkala AC/kelistrikan.',
+          incidental_duties: 'Penataan logistik kegiatan sekolah dan perbaikan darurat fasilitas.',
+          decision_limits: 'Pengadaan suku cadang rutin sesuai pagu operasional unit.',
+          coordination_authority: 'Mengkoordinasikan teknisi dan vendor pemeliharaan fasilitas.',
+          superior_relation: 'GA Manager (POS-0001)',
+          subordinate_relation: 'Teknisi Sarana & Aset (POS-0005)',
+          internal_relation: 'Seluruh unit akademik, IT, Kantin & Lazmart',
+          external_relation: 'Vendor AC, kontraktor bangunan, pemasok seragam & ATK',
+          quality_standards: 'SLA perbaikan ringan <= 24 jam, akurasi stok aset >= 98%.',
+          work_frequency: 'Daily',
+          version: '1.0',
+          approved_by: 'USR-0002',
+          approved_at: now,
+          history_json: JSON.stringify([{ version: '1.0', date: now, actor: actorEmail, note: 'Dokumen standar awal' }]),
+          status: 'Approved',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          jd_id: 'JD-0004',
+          position_id: 'POS-0008',
+          unit_id: 'UNT-0004',
+          title: 'Job Description Kepala Unit Information Technology',
+          purpose: 'Menjamin keandalan infrastruktur jaringan, perangkat pembelajaran, dan layanan helpdesk TIK sekolah.',
+          responsibilities: 'Mengelola jaringan Wi-Fi kampus, mengawasi penyelesaian tiket helpdesk, dan menjaga keamanan data.',
+          activities: 'Monitoring uptime server/router, review SLA tiket IT Support, manajemen lisensi sistem.',
+          authority: 'Mengatur kebijakan akses jaringan kampus dan alokasi perangkat TIK.',
+          coordination: 'GA Manager, Tim Akademik, vendor ISP & sistem informasi.',
+          outputs: 'Laporan Uptime Jaringan, Rekap SLA Helpdesk, Audit Aset Perangkat IT.',
+          routine_duties: 'Pemeriksaan konektivitas pagi dan eskalasi tiket gangguan KBM.',
+          periodic_duties: 'Backup konfigurasi jaringan mingguan dan pemeliharaan lab komputer bulanan.',
+          incidental_duties: 'Dukungan teknis ujian berbasis komputer dan acara live streaming sekolah.',
+          decision_limits: 'Konfigurasi teknis jaringan dan penggantian perangkat cadangan di unit.',
+          coordination_authority: 'Mengatur prioritas penanganan insiden tim IT Support.',
+          superior_relation: 'GA Manager (POS-0001)',
+          subordinate_relation: 'IT Support Sekolah (POS-0009)',
+          internal_relation: 'Guru, Tata Usaha, Resources, Antar Jemput',
+          external_relation: 'Penyedia layanan internet (ISP) dan vendor perangkat TIK',
+          quality_standards: 'Uptime Wi-Fi >= 99%, respons tiket KBM <= 15 menit.',
+          work_frequency: 'Daily',
+          version: '1.0',
+          approved_by: 'USR-0002',
+          approved_at: now,
+          history_json: JSON.stringify([{ version: '1.0', date: now, actor: actorEmail, note: 'Dokumen standar awal' }]),
+          status: 'Approved',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+      ];
+      seedPayloads.push({ sheet: 'JOB_DESCRIPTIONS', rows: jds as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['EMPLOYEE_ASSIGNMENTS'] ?? []).length === 0) {
+      const assignments: EmployeeAssignmentRecord[] = [
+        { assignment_id: 'ASG-0001', user_id: 'USR-0002', position_id: 'POS-0001', unit_id: 'UNT-0002', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Penempatan GA Manager', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0002', user_id: 'USR-0003', position_id: 'POS-0002', unit_id: 'UNT-0001', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Kepala Unit Security', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0003', user_id: 'USR-0004', position_id: 'POS-0004', unit_id: 'UNT-0002', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Kepala Unit Resources', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0004', user_id: 'USR-0005', position_id: 'POS-0006', unit_id: 'UNT-0003', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Koordinator Driver & Transport', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0005', user_id: 'USR-0006', position_id: 'POS-0008', unit_id: 'UNT-0004', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Kepala Unit IT', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0006', user_id: 'USR-0007', position_id: 'POS-0010', unit_id: 'UNT-0005', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Kepala Unit Kantin & Lazmart', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0007', user_id: 'USR-0008', position_id: 'POS-0012', unit_id: 'UNT-0006', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Koordinator Antar Jemput', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0008', user_id: 'USR-0009', position_id: 'POS-0003', unit_id: 'UNT-0001', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Petugas Security Shift', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0009', user_id: 'USR-0010', position_id: 'POS-0005', unit_id: 'UNT-0002', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Teknisi Sarana & Aset', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0010', user_id: 'USR-0011', position_id: 'POS-0007', unit_id: 'UNT-0003', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Driver Operasional', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0011', user_id: 'USR-0012', position_id: 'POS-0009', unit_id: 'UNT-0004', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'IT Support Sekolah', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0012', user_id: 'USR-0013', position_id: 'POS-0011', unit_id: 'UNT-0005', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Staf Operasional Lazmart', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { assignment_id: 'ASG-0013', user_id: 'USR-0014', position_id: 'POS-0013', unit_id: 'UNT-0006', assignment_type: 'Utama', is_primary: 'true', start_date: '2026-07-01', end_date: '', notes: 'Pendamping Rute Antar Jemput', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+      ];
+      seedPayloads.push({ sheet: 'EMPLOYEE_ASSIGNMENTS', rows: assignments as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['PROCESS_STEPS'] ?? []).length === 0) {
+      const steps: ProcessStepRecord[] = [
+        { step_id: 'STP-0001', process_id: 'BP-0001', step_order: '1', node_type: 'START', label: 'Tamu Tiba di Gerbang Sekolah', description: 'Tamu atau kendaraan berhenti di pos gerbang utama.', role_responsible: 'Petugas Security Shift', input: 'Kehadiran tamu', output: 'Identifikasi awal', tools: 'Interkom & Pos Jaga', duration: '1 menit', decision: '', next_step_id: 'STP-0002', risk_control: 'Gerbang utama selalu terjaga', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { step_id: 'STP-0002', process_id: 'BP-0001', step_order: '2', node_type: 'ACTIVITY', label: 'Verifikasi Identitas & Tujuan', description: 'Mencatat identitas tamu, menukar kartu identitas dengan kartu tamu.', role_responsible: 'Petugas Security Shift', input: 'KTP / SIM Tamu', output: 'Catatan Buku Tamu & Visitor Card', tools: 'Buku Tamu Digital', duration: '3 menit', decision: '', next_step_id: 'STP-0003', risk_control: 'Wajib verifikasi janji temu', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { step_id: 'STP-0003', process_id: 'BP-0001', step_order: '3', node_type: 'DECISION', label: 'Apakah Janji Temu Terkonfirmasi?', description: 'Konfirmasi via telepon internal kepada staf/guru tujuan.', role_responsible: 'Petugas Security Shift', input: 'Nama pihak tujuan', output: 'Persetujuan masuk', tools: 'Telepon Internal', duration: '2 menit', decision: 'Ya -> Izinkan masuk; Tidak -> Tahan di lobi tunggu', next_step_id: 'STP-0004', risk_control: 'Cegah akses tidak sah ke area siswa', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { step_id: 'STP-0004', process_id: 'BP-0001', step_order: '4', node_type: 'END', label: 'Rekam Kepulangan & Pengembalian Kartu', description: 'Mencatat jam keluar tamu dan mengembalikan kartu identitas.', role_responsible: 'Petugas Security Shift', input: 'Visitor Card', output: 'Log kunjungan selesai', tools: 'Buku Tamu Digital', duration: '1 menit', decision: '', next_step_id: '', risk_control: 'Rekonsiliasi kartu tamu akhir shift', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+      ];
+      seedPayloads.push({ sheet: 'PROCESS_STEPS', rows: steps as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['PROCESS_FLOWCHARTS'] ?? []).length === 0) {
+      const flowNodes = [
+        { id: 'n-1', type: 'flowNode', position: { x: 80, y: 120 }, data: { kind: 'START', label: 'Tamu Tiba di Gerbang', description: 'Tamu berhenti di pos jaga utama.', pic: 'Petugas Security Shift' } },
+        { id: 'n-2', type: 'flowNode', position: { x: 310, y: 120 }, data: { kind: 'ACTIVITY', label: 'Catat & Tukar Kartu Tamu', description: 'Verifikasi KTP dan berikan Visitor Pass.', pic: 'Petugas Security Shift' } },
+        { id: 'n-3', type: 'flowNode', position: { x: 560, y: 110 }, data: { kind: 'DECISION', label: 'Janji Terkonfirmasi?', description: 'Hubungi staf/guru penerima tamu.', pic: 'Petugas Security Shift' } },
+        { id: 'n-4', type: 'flowNode', position: { x: 820, y: 120 }, data: { kind: 'END', label: 'Selesai & Log Keluar', description: 'Tamu keluar dan kartu dikembalikan.', pic: 'Petugas Security Shift' } },
+      ];
+      const flowEdges = [
+        { id: 'e-1-2', source: 'n-1', target: 'n-2', animated: false },
+        { id: 'e-2-3', source: 'n-2', target: 'n-3', animated: false },
+        { id: 'e-3-4', source: 'n-3', target: 'n-4', label: 'Ya', animated: false },
+      ];
+      const flowcharts: ProcessFlowchartRecord[] = [
+        {
+          flowchart_id: 'FLW-0001',
+          process_id: 'BP-0001',
+          unit_id: 'UNT-0001',
+          nodes_json: JSON.stringify(flowNodes),
+          edges_json: JSON.stringify(flowEdges),
+          viewport_json: JSON.stringify({ x: 0, y: 0, zoom: 1 }),
+          version: '1.0',
+          status: 'Aktif',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+      ];
+      seedPayloads.push({ sheet: 'PROCESS_FLOWCHARTS', rows: flowcharts as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['PROCESS_STAKEHOLDERS'] ?? []).length === 0) {
+      const stakeholders: ProcessStakeholderRecord[] = [
+        { stakeholder_id: 'STK-0001', process_id: 'BP-0001', unit_id: 'UNT-0001', stakeholder_name: 'Kepala Sekolah & Guru Piket', stakeholder_role: 'Penerima Konfirmasi Tamu', interaction_type: 'Internal', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { stakeholder_id: 'STK-0002', process_id: 'BP-0001', unit_id: 'UNT-0001', stakeholder_name: 'Orang Tua & Tamu Eksternal', stakeholder_role: 'Pengunjung Sekolah', interaction_type: 'Eksternal', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+      ];
+      seedPayloads.push({ sheet: 'PROCESS_STAKEHOLDERS', rows: stakeholders as unknown as Record<string, unknown>[] });
+    }
+
+    // Seed baseline operational data for the 6 units so Phase 1/2 Dashboard displays real Google Sheets data
+    if ((currentData['BUSINESS_PROCESSES'] ?? []).length === 0) {
+      const bps: BusinessProcessRecord[] = [
+        { process_id: 'BP-0001', process_code: 'BP-SEC-01', process_name: 'Kontrol Akses Tamu & Patroli Kampus', unit_id: 'UNT-0001', owner_user_id: 'USR-0003', position_id: 'POS-0002', jd_id: 'JD-0001', category: 'Core Operational Process', objective: 'Menjamin keamanan lingkungan sekolah 24 jam', scope: 'Gerbang utama, area kelas, parkir', input: 'Buku tamu, jadwal shift', output: 'Laporan patroli harian', frequency: 'Daily', stakeholders: 'Kepala Sekolah, Guru Piket, Tamu', tools_resources: 'Buku Tamu Digital, HT, CCTV', risk: 'Akses tidak sah', performance_indicator: 'Ketepatan Patroli Shift Security (KPI-0001)', status: 'Active', version: '1.0', approved_by: 'USR-0002', approved_at: now, history_json: '[]', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { process_id: 'BP-0002', process_code: 'BP-RES-01', process_name: 'Pemeliharaan Preventif Sarana Kelas', unit_id: 'UNT-0002', owner_user_id: 'USR-0004', position_id: 'POS-0004', jd_id: 'JD-0002', category: 'Core Operational Process', objective: 'Menjaga kelayakan fasilitas belajar mengajar', scope: 'Seluruh ruang kelas & fasilitas umum', input: 'Jadwal inspeksi mingguan', output: 'Checklist perawatan & tiket perbaikan', frequency: 'Weekly', stakeholders: 'Wali Kelas, Teknisi, Vendor AC', tools_resources: 'Checklist Inspeksi, Perkakas Teknisi', risk: 'Kerusakan AC/listrik menghambat KBM', performance_indicator: 'SLA Perbaikan <= 24 Jam (KPI-0002)', status: 'Active', version: '1.0', approved_by: 'USR-0002', approved_at: now, history_json: '[]', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { process_id: 'BP-0003', process_code: 'BP-DRV-01', process_name: 'Inspeksi Pra-Jalan & Penjadwalan Armada', unit_id: 'UNT-0003', owner_user_id: 'USR-0005', position_id: 'POS-0006', jd_id: '', category: 'Core Operational Process', objective: 'Memastikan kendaraan dinas siap dan aman beroperasi', scope: 'Semua kendaraan operasional', input: 'Permintaan perjalanan dinas', output: 'Log perjalanan & inspeksi kendaraan', frequency: 'Daily', stakeholders: 'Driver, Pimpinan Sekolah, Bengkel', tools_resources: 'Form Pra-Jalan, Jadwal Armada', risk: 'Keterlambatan & gangguan teknis armada', performance_indicator: 'Kesiapan Armada (KPI-0003)', status: 'Active', version: '1.0', approved_by: 'USR-0002', approved_at: now, history_json: '[]', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { process_id: 'BP-0004', process_code: 'BP-IT-01', process_name: 'Penanganan Tiket Helpdesk & Jaringan', unit_id: 'UNT-0004', owner_user_id: 'USR-0006', position_id: 'POS-0008', jd_id: 'JD-0004', category: 'Supporting Process', objective: 'Menjamin uptime Wi-Fi dan perangkat ajar >= 99%', scope: 'Jaringan kampus, proyektor, perangkat guru', input: 'Tiket gangguan TIK', output: 'Resolusi tiket & laporan SLA', frequency: 'Daily', stakeholders: 'Guru, Staf TU, ISP', tools_resources: 'Helpdesk Tracker, Router Monitor', risk: 'Gangguan jaringan saat ujian/KBM', performance_indicator: 'Uptime Jaringan >= 99% (KPI-0004)', status: 'Active', version: '1.0', approved_by: 'USR-0002', approved_at: now, history_json: '[]', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { process_id: 'BP-0005', process_code: 'BP-KLM-01', process_name: 'Inspeksi Higienitas Kantin & Stok Lazmart', unit_id: 'UNT-0005', owner_user_id: 'USR-0007', position_id: 'POS-0010', jd_id: '', category: 'Monitoring & Evaluation Process', objective: 'Menjamin keamanan pangan dan ketersediaan barang', scope: 'Area dapur kantin & rak Lazmart', input: 'Checklist sanitasi & stok harian', output: 'Laporan inspeksi & penjualan harian', frequency: 'Daily', stakeholders: 'Petugas Kantin, Supplier, Siswa', tools_resources: 'Checklist Sanitasi, POS Lazmart', risk: 'Kontaminasi makanan / stok kosong', performance_indicator: 'Skor Higienitas Kantin (KPI-0005)', status: 'Active', version: '1.0', approved_by: 'USR-0002', approved_at: now, history_json: '[]', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { process_id: 'BP-0006', process_code: 'BP-AJS-01', process_name: 'Monitoring Rute & Absensi Antar Jemput', unit_id: 'UNT-0006', owner_user_id: 'USR-0008', position_id: 'POS-0012', jd_id: '', category: 'Core Operational Process', objective: 'Memastikan siswa tiba dan pulang tepat waktu dengan aman', scope: 'Seluruh rute shuttle siswa', input: 'Daftar penumpang siswa per rute', output: 'Rekap kehadiran naik-turun siswa', frequency: 'Daily', stakeholders: 'Orang Tua, Pendamping, Driver Shuttle', tools_resources: 'Absensi Shuttle, Grup Koordinasi', risk: 'Siswa tertinggal atau salah turun', performance_indicator: 'Ketepatan Penjemputan (KPI-0006)', status: 'Active', version: '1.0', approved_by: 'USR-0002', approved_at: now, history_json: '[]', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+      ];
+      seedPayloads.push({ sheet: 'BUSINESS_PROCESSES', rows: bps as unknown as Record<string, unknown>[] });
+    }
+
+    const seedValueData: Array<{ range: string; values: string[][] }> = [];
+
+    for (const payload of seedPayloads) {
+      const headers = actualHeaderMap.get(payload.sheet);
+      if (!headers) continue;
+      seededSheets.push(payload.sheet);
+      seedValueData.push({
+        range: `'${payload.sheet}'!A2`,
+        values: payload.rows.map((obj) => headers.map((h) => sanitizeCellValue(obj[h]))),
+      });
+    }
+
+    if (seedValueData.length > 0) {
+      await googleFetch(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: seedValueData,
+        }),
+      });
+    }
+
+    invalidateSpreadsheetCache(spreadsheetId);
+
+    await writeAuditLog(accessToken, spreadsheetId, {
+      actorUserId: 'USR-0001',
+      actorEmail,
+      actorRole: 'SUPER_ADMIN',
+      action: 'INIT_DATABASE',
+      entityType: 'SYSTEM',
+      entityId: spreadsheetId,
+      summary: `Inisialisasi database ${WORKSHEET_SCHEMAS.length} worksheet dan ${DRIVE_SUBFOLDERS.length} folder Drive selesai`,
+      details: { createdSheets, seededSheets, rootFolderId },
+    });
+
+    return {
+      spreadsheetId,
+      spreadsheetUrl,
+      driveRootFolderId: rootFolderId,
+      createdSheets,
+      seededSheets,
+    };
+  });
+}
+
+const migratedSpreadsheets = new Set<string>();
+
+export async function ensurePhase2Migration(
+  accessToken: string,
+  spreadsheetId: string,
+  actorEmail: string
+): Promise<void> {
+  if (migratedSpreadsheets.has(spreadsheetId)) return;
+
+  await withSheetLock(spreadsheetId, async () => {
+    if (migratedSpreadsheets.has(spreadsheetId)) return;
+
+    const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
+    const existingTitles = new Set(meta.sheets.map((s) => s.properties.title));
+    const missingSheets = WORKSHEET_SCHEMAS.filter((s) => !existingTitles.has(s.name));
+
+    if (missingSheets.length > 0) {
+      await googleFetch(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({
+          requests: missingSheets.map((s) => ({
+            addSheet: {
+              properties: { title: s.name, gridProperties: { frozenRowCount: 1 } },
+            },
+          })),
+        }),
+      });
+    }
+
+    const updatedMeta =
+      missingSheets.length > 0 ? await getSpreadsheetMetadata(accessToken, spreadsheetId) : meta;
+    const sheetIdByTitle = new Map(
+      updatedMeta.sheets.map((s) => [s.properties.title, s.properties.sheetId])
+    );
+
+    const targetSheetNames = WORKSHEET_SCHEMAS.map((s) => s.name);
+    const rawRanges = targetSheetNames
+      .map((n) => `ranges=${encodeURIComponent(`'${n}'!A1:AZ2`)}`)
+      .join('&');
+    const rawRes = await googleFetch<{ valueRanges?: Array<{ values?: string[][] }> }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchGet?${rawRanges}`,
+      accessToken
+    );
+
+    const headerUpdates: Array<{ range: string; values: string[][] }> = [];
+    const formatRequests: Array<Record<string, unknown>> = [];
+
+    WORKSHEET_SCHEMAS.forEach((schema, idx) => {
+      const existingRows = rawRes.valueRanges?.[idx]?.values ?? [];
+      const currentRow1 = (existingRows[0] ?? []).map((c) => String(c ?? '').trim()).filter(Boolean);
+      if (currentRow1.length === 0) {
+        headerUpdates.push({ range: `'${schema.name}'!A1`, values: [schema.headers] });
+        const sid = sheetIdByTitle.get(schema.name);
+        if (sid !== undefined) {
+          formatRequests.push({
+            repeatCell: {
+              range: {
+                sheetId: sid,
+                startRowIndex: 0,
+                endRowIndex: 1,
+                startColumnIndex: 0,
+                endColumnIndex: schema.headers.length,
+              },
+              cell: {
+                userEnteredFormat: {
+                  backgroundColor: { red: 0.078, green: 0.325, blue: 0.176 },
+                  textFormat: { foregroundColor: { red: 1, green: 1, blue: 1 }, bold: true },
+                },
+              },
+              fields: 'userEnteredFormat(backgroundColor,textFormat)',
+            },
+          });
+        }
+      } else {
+        const existingSet = new Set(currentRow1);
+        const missing = schema.headers.filter((h) => !existingSet.has(h));
+        if (missing.length > 0) {
+          headerUpdates.push({
+            range: `'${schema.name}'!A1`,
+            values: [[...currentRow1, ...missing]],
+          });
+        }
+      }
+    });
+
+    if (headerUpdates.length > 0) {
+      await googleFetch(
+        `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: headerUpdates }),
+        }
+      );
+    }
+
+    if (formatRequests.length > 0) {
+      await googleFetch(`${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, accessToken, {
+        method: 'POST',
+        body: JSON.stringify({ requests: formatRequests }),
+      });
+    }
+
+    if (missingSheets.length > 0 || headerUpdates.length > 0) {
+      invalidateSpreadsheetCache(spreadsheetId);
+      await writeAuditLog(accessToken, spreadsheetId, {
+        actorUserId: 'SYSTEM',
+        actorEmail,
+        actorRole: 'SUPER_ADMIN',
+        action: 'MIGRATE_PHASE2_SCHEMA',
+        entityType: 'SYSTEM',
+        entityId: spreadsheetId,
+        summary: `Migrasi skema Phase 2 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
+      }).catch(() => undefined);
+    }
+
+    migratedSpreadsheets.add(spreadsheetId);
+  });
+}

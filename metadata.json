@@ -1,0 +1,6 @@
+{
+  "name": "Lazuardi GA Processfolio",
+  "description": "Sistem Manajemen Proses General Affairs Terintegrasi untuk Sekolah Lazuardi berbasis Google Sheets dan Google Drive.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

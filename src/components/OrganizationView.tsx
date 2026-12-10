@@ -1,0 +1,1349 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Briefcase,
+  Building2,
+  ChevronRight,
+  Edit3,
+  ExternalLink,
+  FileText,
+  GitBranch,
+  Network,
+  Plus,
+  Power,
+  UserCheck,
+  Users,
+  X,
+} from 'lucide-react';
+import type {
+  BusinessProcessRecord,
+  EmployeeAssignmentRecord,
+  JobDescriptionRecord,
+  PositionRecord,
+  SessionInfo,
+  UnitRecord,
+  UserRecord,
+} from '../../shared/schema';
+import { api } from '../lib/api';
+import { ConfirmModal } from './ConfirmModal';
+
+interface OrganizationViewProps {
+  session: SessionInfo;
+  onToast: (msg: string, tone?: 'success' | 'error') => void;
+  onOpenJobDescriptions?: (jdId?: string) => void;
+  onOpenBusinessProcesses?: (processId?: string) => void;
+}
+
+type OrgSubTab = 'structure' | 'units_positions' | 'assignments';
+
+export const OrganizationView: React.FC<OrganizationViewProps> = ({
+  session,
+  onToast,
+  onOpenJobDescriptions,
+  onOpenBusinessProcesses,
+}) => {
+  const [subTab, setSubTab] = useState<OrgSubTab>('structure');
+  const [units, setUnits] = useState<UnitRecord[]>([]);
+  const [positions, setPositions] = useState<PositionRecord[]>([]);
+  const [users, setUsers] = useState<UserRecord[]>([]);
+  const [assignments, setAssignments] = useState<EmployeeAssignmentRecord[]>([]);
+  const [jds, setJds] = useState<JobDescriptionRecord[]>([]);
+  const [bps, setBps] = useState<BusinessProcessRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const [unitFilter, setUnitFilter] = useState('ALL');
+  const [selectedPosition, setSelectedPosition] = useState<PositionRecord | null>(null);
+
+  // Unit Modal
+  const [unitModalOpen, setUnitModalOpen] = useState(false);
+  const [editingUnit, setEditingUnit] = useState<UnitRecord | null>(null);
+  const [unitCode, setUnitCode] = useState('');
+  const [unitName, setUnitName] = useState('');
+  const [unitDesc, setUnitDesc] = useState('');
+  const [unitHeadId, setUnitHeadId] = useState('');
+
+  // Position Modal
+  const [posModalOpen, setPosModalOpen] = useState(false);
+  const [editingPos, setEditingPos] = useState<PositionRecord | null>(null);
+  const [posUnitId, setPosUnitId] = useState('');
+  const [posCode, setPosCode] = useState('');
+  const [posName, setPosName] = useState('');
+  const [posLevel, setPosLevel] = useState('Staff');
+  const [posSuperiorId, setPosSuperiorId] = useState('');
+  const [posPurpose, setPosPurpose] = useState('');
+
+  // Assignment Modal
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [assignUserId, setAssignUserId] = useState('');
+  const [assignPositionId, setAssignPositionId] = useState('');
+  const [assignType, setAssignType] = useState<'Utama' | 'Tambahan'>('Utama');
+  const [assignStartDate, setAssignStartDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [assignNotes, setAssignNotes] = useState('');
+
+  // Confirm Dialog
+  const [confirmState, setConfirmState] = useState<{
+    open: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+
+  const [saving, setSaving] = useState(false);
+
+  const callerRole = session.user?.role_code || 'STAFF';
+  const isSuperAdmin = callerRole === 'SUPER_ADMIN';
+  const canManageOrg = callerRole === 'SUPER_ADMIN' || callerRole === 'UNIT_HEAD';
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api.getOrganizationStructure();
+      setUnits(res.units);
+      setPositions(res.positions);
+      setUsers(res.users);
+      setAssignments(res.assignments);
+      setJds(res.jobDescriptions);
+      setBps(res.businessProcesses);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal memuat struktur organisasi.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  }, [onToast]);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const userMap = useMemo(() => new Map(users.map((u) => [u.user_id, u])), [users]);
+  const unitMap = useMemo(() => new Map(units.map((u) => [u.unit_id, u])), [units]);
+  const posMap = useMemo(() => new Map(positions.map((p) => [p.position_id, p])), [positions]);
+
+  const activeUsersByPosition = useMemo(() => {
+    const map = new Map<string, UserRecord[]>();
+    const seen = new Set<string>();
+
+    // Primary via USERS.position_id
+    for (const u of users) {
+      if (u.status !== 'Aktif' || !u.position_id) continue;
+      const list = map.get(u.position_id) ?? [];
+      list.push(u);
+      map.set(u.position_id, list);
+      seen.add(`${u.user_id}:${u.position_id}`);
+    }
+
+    // Additional active assignments
+    for (const asg of assignments) {
+      if (asg.status !== 'Aktif') continue;
+      const key = `${asg.user_id}:${asg.position_id}`;
+      if (seen.has(key)) continue;
+      const u = userMap.get(asg.user_id);
+      if (u && u.status === 'Aktif') {
+        const list = map.get(asg.position_id) ?? [];
+        list.push(u);
+        map.set(asg.position_id, list);
+        seen.add(key);
+      }
+    }
+    return map;
+  }, [users, assignments, userMap]);
+
+  const filteredPositions = useMemo(() => {
+    return positions.filter((p) => unitFilter === 'ALL' || p.unit_id === unitFilter);
+  }, [positions, unitFilter]);
+
+  const topManagerPosition = useMemo(() => {
+    return (
+      positions.find((p) => p.position_id === 'POS-0001' || (!p.reports_to_position_id && p.level === 'Manager')) ??
+      null
+    );
+  }, [positions]);
+
+  // Unit handlers
+  const openCreateUnit = () => {
+    setEditingUnit(null);
+    setUnitCode('');
+    setUnitName('');
+    setUnitDesc('');
+    setUnitHeadId('');
+    setUnitModalOpen(true);
+  };
+
+  const openEditUnit = (u: UnitRecord) => {
+    setEditingUnit(u);
+    setUnitCode(u.unit_code);
+    setUnitName(u.unit_name);
+    setUnitDesc(u.description);
+    setUnitHeadId(u.head_user_id);
+    setUnitModalOpen(true);
+  };
+
+  const handleSaveUnit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      if (editingUnit) {
+        await api.updateUnit(editingUnit.unit_id, {
+          unit_name: unitName,
+          description: unitDesc,
+          head_user_id: unitHeadId,
+        });
+        onToast(`Unit ${unitName} berhasil diperbarui.`);
+      } else {
+        await api.createUnit({
+          unit_code: unitCode,
+          unit_name: unitName,
+          head_user_id: unitHeadId,
+          description: unitDesc,
+        });
+        onToast(`Unit baru ${unitName} berhasil ditambahkan beserta folder Drive.`);
+      }
+      setUnitModalOpen(false);
+      await loadData();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal menyimpan unit.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleUnitStatus = (u: UnitRecord) => {
+    const nextStatus = u.status === 'Aktif' ? 'Nonaktif' : 'Aktif';
+    setConfirmState({
+      open: true,
+      title: `${nextStatus === 'Nonaktif' ? 'Nonaktifkan' : 'Aktifkan'} Unit ${u.unit_name}?`,
+      message:
+        nextStatus === 'Nonaktif'
+          ? 'Unit yang dinonaktifkan tidak akan tampil sebagai unit operasional aktif, namun seluruh histori dokumen tetap tersimpan.'
+          : 'Unit akan diaktifkan kembali dalam struktur General Affairs.',
+      onConfirm: async () => {
+        await api.updateUnit(u.unit_id, { status: nextStatus });
+        onToast(`Status unit ${u.unit_name} diubah menjadi ${nextStatus}.`);
+        await loadData();
+      },
+    });
+  };
+
+  // Position handlers
+  const openCreatePosition = (defaultUnitId?: string) => {
+    setEditingPos(null);
+    setPosUnitId(
+      defaultUnitId ||
+        (callerRole === 'UNIT_HEAD' ? session.user?.unit_id || '' : units[0]?.unit_id || '')
+    );
+    setPosCode('');
+    setPosName('');
+    setPosLevel('Staff');
+    setPosSuperiorId(topManagerPosition?.position_id || '');
+    setPosPurpose('');
+    setPosModalOpen(true);
+  };
+
+  const openEditPosition = (p: PositionRecord) => {
+    setEditingPos(p);
+    setPosUnitId(p.unit_id);
+    setPosCode(p.position_code);
+    setPosName(p.position_name);
+    setPosLevel(p.level);
+    setPosSuperiorId(p.reports_to_position_id);
+    setPosPurpose(p.purpose || '');
+    setPosModalOpen(true);
+  };
+
+  const handleSavePosition = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      if (editingPos) {
+        await api.updatePosition(editingPos.position_id, {
+          unit_id: posUnitId,
+          position_code: posCode,
+          position_name: posName,
+          level: posLevel,
+          reports_to_position_id: posSuperiorId,
+          purpose: posPurpose,
+        });
+        onToast(`Jabatan ${posName} berhasil diperbarui.`);
+      } else {
+        await api.createPosition({
+          unit_id: posUnitId,
+          position_code: posCode,
+          position_name: posName,
+          level: posLevel,
+          reports_to_position_id: posSuperiorId,
+          purpose: posPurpose,
+        });
+        onToast(`Jabatan baru ${posName} berhasil ditambahkan.`);
+      }
+      setPosModalOpen(false);
+      await loadData();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal menyimpan jabatan.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTogglePositionStatus = (p: PositionRecord) => {
+    const nextStatus = p.status === 'Aktif' ? 'Nonaktif' : 'Aktif';
+    setConfirmState({
+      open: true,
+      title: `${nextStatus === 'Nonaktif' ? 'Nonaktifkan' : 'Aktifkan'} Jabatan ${p.position_name}?`,
+      message: 'Histori Job Description dan penempatan pegawai sebelumnya tetap terjaga di database.',
+      onConfirm: async () => {
+        await api.updatePosition(p.position_id, { status: nextStatus });
+        onToast(`Jabatan ${p.position_name} berstatus ${nextStatus}.`);
+        await loadData();
+      },
+    });
+  };
+
+  // Assignment handlers
+  const openCreateAssignment = (presetPositionId?: string) => {
+    const eligibleUsers = users.filter((u) => u.status === 'Aktif');
+    const eligiblePositions = positions.filter(
+      (p) => p.status === 'Aktif' && (isSuperAdmin || p.unit_id === session.user?.unit_id)
+    );
+    setAssignUserId(eligibleUsers[0]?.user_id || '');
+    setAssignPositionId(presetPositionId || eligiblePositions[0]?.position_id || '');
+    setAssignType('Utama');
+    setAssignStartDate(new Date().toISOString().slice(0, 10));
+    setAssignNotes('');
+    setAssignModalOpen(true);
+  };
+
+  const handleSaveAssignment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api.createAssignment({
+        user_id: assignUserId,
+        position_id: assignPositionId,
+        assignment_type: assignType,
+        is_primary: assignType === 'Utama',
+        start_date: assignStartDate,
+        notes: assignNotes,
+      });
+      onToast('Penempatan pegawai berhasil disimpan ke Google Sheets.');
+      setAssignModalOpen(false);
+      await loadData();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal menyimpan penempatan.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleEndAssignment = (a: EmployeeAssignmentRecord) => {
+    setConfirmState({
+      open: true,
+      title: 'Akhiri Penempatan Pegawai?',
+      message: `Penempatan ${userMap.get(a.user_id)?.full_name || a.user_id} pada ${
+        posMap.get(a.position_id)?.position_name || a.position_id
+      } akan ditandai selesai.`,
+      onConfirm: async () => {
+        await api.updateAssignment(a.assignment_id, { status: 'Selesai' });
+        onToast('Penempatan berhasil diselesaikan.');
+        await loadData();
+      },
+    });
+  };
+
+  const levelRank = (lvl: string) => {
+    if (lvl === 'Manager') return 1;
+    if (lvl === 'Unit Head') return 2;
+    if (lvl === 'Koordinator') return 3;
+    return 4;
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header + Sub-tabs */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Organization &amp; Position Management
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Hierarki General Affairs Lazuardi, struktur unit dinamis, relasi jabatan, dan
+              riwayat penempatan personel.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canManageOrg && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openCreatePosition()}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <Briefcase className="h-3.5 w-3.5" />
+                  <span>Tambah Jabatan</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCreateAssignment()}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <UserCheck className="h-3.5 w-3.5" />
+                  <span>Tempatkan Pegawai</span>
+                </button>
+              </>
+            )}
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={openCreateUnit}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah Unit</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-100 pt-4">
+          {[
+            { id: 'structure' as const, label: 'Bagan Struktur Hierarki', icon: Network },
+            { id: 'units_positions' as const, label: 'Unit & Daftar Jabatan', icon: Building2 },
+            { id: 'assignments' as const, label: 'Penempatan & Mutasi Pegawai', icon: Users },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = subTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSubTab(tab.id)}
+                className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-[#14532D] text-white'
+                    : 'bg-[#F4F6F5] text-slate-700 hover:bg-slate-200/70'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="h-44 animate-pulse rounded-xl border border-slate-200 bg-white p-5" />
+          ))}
+        </div>
+      ) : (
+        <>
+          {/* TAB 1: HIERARCHICAL ORG CHART */}
+          {subTab === 'structure' && (
+            <div className="space-y-6">
+              {/* Top Node: GA MANAGER */}
+              {topManagerPosition && (
+                <div className="flex flex-col items-center">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPosition(topManagerPosition)}
+                    className="w-full max-w-md rounded-xl border-2 border-[#14532D] bg-white p-5 text-left transition-shadow hover:shadow-md"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="font-mono text-[11px] font-semibold text-[#14532D]">
+                          {topManagerPosition.position_code} · Pimpinan General Affairs
+                        </p>
+                        <h3 className="mt-1 text-base font-bold text-slate-900">
+                          {topManagerPosition.position_name}
+                        </h3>
+                      </div>
+                      <span className="text-xs font-semibold text-[#14532D]">Lihat Detail →</span>
+                    </div>
+                    <p className="mt-2 text-xs text-slate-600">
+                      {topManagerPosition.purpose || 'Memimpin koordinasi seluruh unit operasional General Affairs.'}
+                    </p>
+                    <div className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-700">
+                      Pejabat:{' '}
+                      <span className="font-semibold text-slate-900">
+                        {(activeUsersByPosition.get(topManagerPosition.position_id) ?? [])
+                          .map((u) => u.full_name)
+                          .join(', ') || 'Belum ditetapkan'}
+                      </span>
+                    </div>
+                  </button>
+                  <div className="h-6 w-px bg-slate-300" aria-hidden="true" />
+                </div>
+              )}
+
+              {/* Units Tree Grid */}
+              <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
+                {units.map((u) => {
+                  const unitPositions = positions
+                    .filter(
+                      (p) =>
+                        p.unit_id === u.unit_id &&
+                        p.position_id !== topManagerPosition?.position_id
+                    )
+                    .sort((a, b) => levelRank(a.level) - levelRank(b.level));
+
+                  const unitHead = userMap.get(u.head_user_id);
+
+                  return (
+                    <div
+                      key={u.unit_id}
+                      className={`flex flex-col rounded-xl border bg-white p-5 ${
+                        u.status === 'Nonaktif' ? 'border-amber-200 bg-amber-50/20' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                        <div>
+                          <p className="font-mono text-[11px] font-semibold text-[#14532D]">
+                            {u.unit_code} · {u.status}
+                          </p>
+                          <h4 className="mt-0.5 text-sm font-bold text-slate-900">{u.unit_name}</h4>
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            Head: {unitHead?.full_name || 'Belum ditetapkan'}
+                          </p>
+                        </div>
+                        {canManageOrg && (isSuperAdmin || session.user?.unit_id === u.unit_id) && (
+                          <button
+                            type="button"
+                            onClick={() => openCreatePosition(u.unit_id)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                            title="Tambah jabatan di unit ini"
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>Jabatan</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="mt-4 space-y-2.5 flex-1">
+                        {unitPositions.length === 0 ? (
+                          <p className="text-xs text-slate-400">Belum ada jabatan terdaftar pada unit ini.</p>
+                        ) : (
+                          unitPositions.map((pos) => {
+                            const holders = activeUsersByPosition.get(pos.position_id) ?? [];
+                            const jdCount = jds.filter((j) => j.position_id === pos.position_id).length;
+                            const bpCount = bps.filter((b) => b.position_id === pos.position_id).length;
+                            const isSubordinate =
+                              pos.level !== 'Unit Head' && pos.reports_to_position_id !== topManagerPosition?.position_id;
+
+                            return (
+                              <button
+                                key={pos.position_id}
+                                type="button"
+                                onClick={() => setSelectedPosition(pos)}
+                                className={`w-full rounded-lg border border-slate-200 bg-[#F4F6F5]/70 p-3 text-left transition-colors hover:border-[#14532D] hover:bg-emerald-50/30 ${
+                                  isSubordinate ? 'ml-3 w-[calc(100%-0.75rem)]' : ''
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <p className="font-mono text-[10px] font-semibold text-slate-500">
+                                      {pos.position_code} · {pos.level}
+                                      {pos.status === 'Nonaktif' ? ' · Nonaktif' : ''}
+                                    </p>
+                                    <p className="truncate text-xs font-bold text-slate-900">
+                                      {pos.position_name}
+                                    </p>
+                                  </div>
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                                </div>
+                                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                  <span className="truncate">
+                                    {holders.length > 0
+                                      ? holders.map((h) => h.full_name).join(', ')
+                                      : 'Posisi kosong'}
+                                  </span>
+                                  <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
+                                    {jdCount} JD · {bpCount} BP
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: UNITS & POSITIONS CRUD */}
+          {subTab === 'units_positions' && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {units.map((u) => {
+                  const head = userMap.get(u.head_user_id);
+                  const staffCount = users.filter((usr) => usr.unit_id === u.unit_id && usr.status === 'Aktif').length;
+                  const posCount = positions.filter((p) => p.unit_id === u.unit_id && p.status === 'Aktif').length;
+                  const canEditUnit = isSuperAdmin || (callerRole === 'UNIT_HEAD' && session.user?.unit_id === u.unit_id);
+
+                  return (
+                    <div key={u.unit_id} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5">
+                      <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <div>
+                            <p className="font-mono text-xs text-slate-500">
+                              {u.unit_code} · {u.unit_id} · {u.status}
+                            </p>
+                            <h3 className="mt-1 text-base font-bold text-slate-900">{u.unit_name}</h3>
+                          </div>
+                          <Building2 className="h-5 w-5 text-[#14532D] shrink-0" />
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-slate-600">{u.description}</p>
+                      </div>
+
+                      <div className="mt-4 border-t border-slate-100 pt-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="text-slate-500">Unit Head</span>
+                          <span className="font-semibold text-slate-900">{head?.full_name || 'Belum ditetapkan'}</span>
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-xs text-slate-600 tabular-nums">
+                          <span>{staffCount} Personel Aktif</span>
+                          <span>{posCount} Jabatan Aktif</span>
+                        </div>
+
+                        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                          {u.drive_folder_id ? (
+                            <a
+                              href={`https://drive.google.com/drive/folders/${u.drive_folder_id}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#14532D] hover:underline"
+                            >
+                              <span>Folder Drive</span>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          ) : (
+                            <span className="text-xs text-slate-400">Drive belum tertaut</span>
+                          )}
+
+                          <div className="flex items-center gap-2">
+                            {canEditUnit && (
+                              <button
+                                type="button"
+                                onClick={() => openEditUnit(u)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                <span>Ubah</span>
+                              </button>
+                            )}
+                            {isSuperAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleToggleUnitStatus(u)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Power className="h-3 w-3" />
+                                <span>{u.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-6">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">Daftar Jabatan (POSITIONS)</h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Kelola relasi atasan, tujuan jabatan, dan status keaktifan per unit.
+                    </p>
+                  </div>
+                  <select
+                    value={unitFilter}
+                    onChange={(e) => setUnitFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#14532D] focus:outline-none"
+                    aria-label="Filter jabatan menurut unit"
+                  >
+                    <option value="ALL">Semua Unit</option>
+                    {units.map((u) => (
+                      <option key={u.unit_id} value={u.unit_id}>
+                        {u.unit_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="mt-4 overflow-x-auto">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                        <th className="py-2.5 pr-4">Kode</th>
+                        <th className="py-2.5 pr-4">Nama Jabatan</th>
+                        <th className="py-2.5 pr-4">Unit</th>
+                        <th className="py-2.5 pr-4">Level</th>
+                        <th className="py-2.5 pr-4">Melapor Ke</th>
+                        <th className="py-2.5 pr-4">Personel</th>
+                        <th className="py-2.5 pr-4">Status</th>
+                        <th className="py-2.5 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredPositions.map((p) => {
+                        const superior = posMap.get(p.reports_to_position_id);
+                        const holders = activeUsersByPosition.get(p.position_id) ?? [];
+                        const canEditPos =
+                          isSuperAdmin || (callerRole === 'UNIT_HEAD' && p.unit_id === session.user?.unit_id);
+                        return (
+                          <tr key={p.position_id} className="hover:bg-slate-50/70">
+                            <td className="py-3 pr-4 font-mono text-xs font-semibold text-[#14532D]">
+                              {p.position_code}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPosition(p)}
+                                className="font-semibold text-slate-900 hover:text-[#14532D] hover:underline text-left"
+                              >
+                                {p.position_name}
+                              </button>
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-600">
+                              {unitMap.get(p.unit_id)?.unit_name || p.unit_id}
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-600">{p.level}</td>
+                            <td className="py-3 pr-4 text-xs text-slate-600">
+                              {superior ? superior.position_name : 'Pimpinan Tertinggi'}
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-700">
+                              {holders.length > 0 ? holders.map((h) => h.full_name).join(', ') : '-'}
+                            </td>
+                            <td className="py-3 pr-4 text-xs font-medium text-slate-700">{p.status}</td>
+                            <td className="py-3 text-right">
+                              {canEditPos && (
+                                <div className="inline-flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditPosition(p)}
+                                    className="text-xs font-semibold text-[#14532D] hover:underline"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTogglePositionStatus(p)}
+                                    className="text-xs font-medium text-slate-600 hover:text-slate-900"
+                                  >
+                                    {p.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: EMPLOYEE ASSIGNMENTS */}
+          {subTab === 'assignments' && (
+            <div className="rounded-xl border border-slate-200 bg-white p-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Penempatan &amp; Riwayat Jabatan Pegawai
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Setiap pegawai memiliki 1 penugasan utama aktif; perubahan jabatan utama otomatis
+                    mencatat histori penugasan sebelumnya.
+                  </p>
+                </div>
+                {canManageOrg && (
+                  <button
+                    type="button"
+                    onClick={() => openCreateAssignment()}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Penempatan Baru</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
+                      <th className="py-2.5 pr-4">Pegawai</th>
+                      <th className="py-2.5 pr-4">Unit</th>
+                      <th className="py-2.5 pr-4">Jabatan</th>
+                      <th className="py-2.5 pr-4">Jenis</th>
+                      <th className="py-2.5 pr-4">Mulai</th>
+                      <th className="py-2.5 pr-4">Selesai</th>
+                      <th className="py-2.5 pr-4">Status</th>
+                      <th className="py-2.5 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {assignments.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="py-6 text-center text-xs text-slate-500">
+                          Belum ada data penempatan tercatat.
+                        </td>
+                      </tr>
+                    ) : (
+                      [...assignments]
+                        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+                        .map((a) => (
+                          <tr key={a.assignment_id} className="hover:bg-slate-50/70">
+                            <td className="py-3 pr-4">
+                              <p className="font-medium text-slate-900">
+                                {userMap.get(a.user_id)?.full_name || a.user_id}
+                              </p>
+                              <p className="font-mono text-[11px] text-slate-500">{a.assignment_id}</p>
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-600">
+                              {unitMap.get(a.unit_id)?.unit_name || a.unit_id}
+                            </td>
+                            <td className="py-3 pr-4 text-xs font-semibold text-slate-800">
+                              {posMap.get(a.position_id)?.position_name || a.position_id}
+                            </td>
+                            <td className="py-3 pr-4 text-xs text-slate-600">
+                              {a.assignment_type} {a.is_primary === 'true' ? '(Utama)' : '(Tambahan)'}
+                            </td>
+                            <td className="py-3 pr-4 font-mono text-xs text-slate-600 tabular-nums">
+                              {a.start_date || '-'}
+                            </td>
+                            <td className="py-3 pr-4 font-mono text-xs text-slate-600 tabular-nums">
+                              {a.end_date || '-'}
+                            </td>
+                            <td className="py-3 pr-4 text-xs font-semibold">
+                              <span className={a.status === 'Aktif' ? 'text-[#14532D]' : 'text-slate-500'}>
+                                {a.status}
+                              </span>
+                            </td>
+                            <td className="py-3 text-right">
+                              {canManageOrg && a.status === 'Aktif' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEndAssignment(a)}
+                                  className="text-xs font-semibold text-red-700 hover:underline"
+                                >
+                                  Akhiri
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* POSITION DETAIL DRAWER / MODAL (CROSS-MODULE INTEGRATION) */}
+      {selectedPosition && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-end bg-slate-900/50"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
+            <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
+              <div>
+                <p className="font-mono text-xs font-semibold text-[#14532D]">
+                  {selectedPosition.position_code} · {selectedPosition.level}
+                </p>
+                <h3 className="mt-1 text-lg font-bold text-slate-900">
+                  {selectedPosition.position_name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPosition(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                aria-label="Tutup detail jabatan"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-5 overflow-y-auto p-6">
+              <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-[#F4F6F5] p-4 sm:grid-cols-2">
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-500">Unit Kerja</p>
+                  <p className="mt-0.5 text-xs font-bold text-slate-900">
+                    {unitMap.get(selectedPosition.unit_id)?.unit_name || selectedPosition.unit_id}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-500">Jabatan Atasan</p>
+                  <p className="mt-0.5 text-xs font-bold text-slate-900">
+                    {posMap.get(selectedPosition.reports_to_position_id)?.position_name ||
+                      'Pimpinan Tertinggi GA'}
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
+                  <p className="text-[11px] font-semibold text-slate-500">Tujuan Jabatan</p>
+                  <p className="mt-0.5 text-xs text-slate-700">
+                    {selectedPosition.purpose || 'Belum dilengkapi.'}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Personel Menjabat
+                  </h4>
+                  {canManageOrg && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const pid = selectedPosition.position_id;
+                        setSelectedPosition(null);
+                        openCreateAssignment(pid);
+                      }}
+                      className="text-xs font-semibold text-[#14532D] hover:underline"
+                    >
+                      + Tempatkan Pegawai
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2 space-y-2">
+                  {(activeUsersByPosition.get(selectedPosition.position_id) ?? []).length === 0 ? (
+                    <p className="text-xs text-slate-500">Belum ada personel aktif pada jabatan ini.</p>
+                  ) : (
+                    (activeUsersByPosition.get(selectedPosition.position_id) ?? []).map((u) => (
+                      <div
+                        key={u.user_id}
+                        className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5 text-xs"
+                      >
+                        <div>
+                          <p className="font-semibold text-slate-900">{u.full_name}</p>
+                          <p className="font-mono text-[11px] text-slate-500">{u.email}</p>
+                        </div>
+                        <span className="text-slate-600">{u.role_code}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Job Description Terkait
+                </h4>
+                <div className="mt-2 space-y-2">
+                  {jds.filter((j) => j.position_id === selectedPosition.position_id).length === 0 ? (
+                    <div className="rounded-lg border border-dashed border-slate-300 p-4 text-xs text-slate-500">
+                      Belum ada Job Description terhubung ke jabatan ini.
+                      {onOpenJobDescriptions && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedPosition(null);
+                            onOpenJobDescriptions();
+                          }}
+                          className="ml-2 font-semibold text-[#14532D] hover:underline"
+                        >
+                          Buka Modul Job Description →
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    jds
+                      .filter((j) => j.position_id === selectedPosition.position_id)
+                      .map((jd) => (
+                        <div key={jd.jd_id} className="rounded-lg border border-slate-200 p-3.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">{jd.title}</span>
+                            <span className="font-mono text-[11px] font-semibold text-[#14532D]">
+                              {jd.status} · v{jd.version}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-slate-600 line-clamp-3">
+                            Tanggung jawab: {jd.responsibilities || jd.purpose}
+                          </p>
+                          {onOpenJobDescriptions && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPosition(null);
+                                onOpenJobDescriptions(jd.jd_id);
+                              }}
+                              className="mt-2 inline-flex items-center gap-1 font-semibold text-[#14532D] hover:underline"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              <span>Lihat Detail Job Description</span>
+                            </button>
+                          )}
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  Business Process Terkait
+                </h4>
+                <div className="mt-2 space-y-2">
+                  {bps.filter((b) => b.position_id === selectedPosition.position_id).length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Belum ada Business Process yang ditautkan ke jabatan ini.
+                    </p>
+                  ) : (
+                    bps
+                      .filter((b) => b.position_id === selectedPosition.position_id)
+                      .map((bp) => (
+                        <div key={bp.process_id} className="rounded-lg border border-slate-200 p-3.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900">
+                              {bp.process_code} · {bp.process_name}
+                            </span>
+                            <span className="text-slate-600">{bp.status}</span>
+                          </div>
+                          <p className="mt-1 text-slate-600">{bp.objective}</p>
+                          {onOpenBusinessProcesses && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedPosition(null);
+                                onOpenBusinessProcesses(bp.process_id);
+                              }}
+                              className="mt-2 inline-flex items-center gap-1 font-semibold text-[#14532D] hover:underline"
+                            >
+                              <GitBranch className="h-3.5 w-3.5" />
+                              <span>Buka Detail Proses</span>
+                            </button>
+                          )}
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* UNIT MODAL */}
+      {unitModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingUnit ? `Ubah Unit · ${editingUnit.unit_code}` : 'Tambah Unit Organisasi'}
+              </h3>
+              <button type="button" onClick={() => setUnitModalOpen(false)} className="rounded-lg p-1 text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveUnit} className="mt-4 space-y-4">
+              {!editingUnit && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Kode Unit</label>
+                  <input
+                    type="text"
+                    required
+                    value={unitCode}
+                    onChange={(e) => setUnitCode(e.target.value.toUpperCase())}
+                    placeholder="Contoh: HSE"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-[#14532D] focus:outline-none"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Nama Unit</label>
+                <input
+                  type="text"
+                  required
+                  disabled={editingUnit !== null && !isSuperAdmin}
+                  value={unitName}
+                  onChange={(e) => setUnitName(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 focus:border-[#14532D] focus:outline-none"
+                />
+              </div>
+              {isSuperAdmin && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Unit Head</label>
+                  <select
+                    value={unitHeadId}
+                    onChange={(e) => setUnitHeadId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                  >
+                    <option value="">Belum ditetapkan</option>
+                    {users.map((usr) => (
+                      <option key={usr.user_id} value={usr.user_id}>
+                        {usr.full_name} ({usr.role_code})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Deskripsi Tanggung Jawab</label>
+                <textarea
+                  rows={3}
+                  value={unitDesc}
+                  onChange={(e) => setUnitDesc(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setUnitModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg bg-[#14532D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                >
+                  {saving ? 'Menyimpan...' : 'Simpan Unit'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* POSITION MODAL */}
+      {posModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">
+                {editingPos ? `Ubah Jabatan · ${editingPos.position_code}` : 'Tambah Jabatan Baru'}
+              </h3>
+              <button type="button" onClick={() => setPosModalOpen(false)} className="rounded-lg p-1 text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSavePosition} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Unit</label>
+                <select
+                  value={posUnitId}
+                  disabled={!isSuperAdmin}
+                  onChange={(e) => setPosUnitId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100 focus:border-[#14532D] focus:outline-none"
+                >
+                  {units.map((u) => (
+                    <option key={u.unit_id} value={u.unit_id}>
+                      {u.unit_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Kode Jabatan</label>
+                  <input
+                    type="text"
+                    required
+                    value={posCode}
+                    onChange={(e) => setPosCode(e.target.value.toUpperCase())}
+                    placeholder="SEC-COORD"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:border-[#14532D] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Level</label>
+                  <select
+                    value={posLevel}
+                    onChange={(e) => setPosLevel(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                  >
+                    <option value="Manager">Manager</option>
+                    <option value="Unit Head">Unit Head</option>
+                    <option value="Koordinator">Koordinator</option>
+                    <option value="Staff">Staff</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Nama Jabatan</label>
+                <input
+                  type="text"
+                  required
+                  value={posName}
+                  onChange={(e) => setPosName(e.target.value)}
+                  placeholder="Koordinator Shift Security"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Jabatan Atasan (Melapor Ke)</label>
+                <select
+                  value={posSuperiorId}
+                  onChange={(e) => setPosSuperiorId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                >
+                  <option value="">Pimpinan Tertinggi (GA Manager)</option>
+                  {positions
+                    .filter((p) => !editingPos || p.position_id !== editingPos.position_id)
+                    .map((p) => (
+                      <option key={p.position_id} value={p.position_id}>
+                        {p.position_name} ({unitMap.get(p.unit_id)?.unit_code || p.unit_id})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Tujuan Jabatan</label>
+                <textarea
+                  rows={2}
+                  value={posPurpose}
+                  onChange={(e) => setPosPurpose(e.target.value)}
+                  placeholder="Ringkasan peran utama jabatan dalam unit..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPosModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg bg-[#14532D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                >
+                  {saving ? 'Menyimpan...' : 'Simpan Jabatan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EMPLOYEE ASSIGNMENT MODAL */}
+      {assignModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true">
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-lg">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Tempatkan Pegawai ke Jabatan</h3>
+              <button type="button" onClick={() => setAssignModalOpen(false)} className="rounded-lg p-1 text-slate-400">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveAssignment} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Pegawai</label>
+                <select
+                  required
+                  value={assignUserId}
+                  onChange={(e) => setAssignUserId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                >
+                  {users
+                    .filter((u) => u.status === 'Aktif')
+                    .map((u) => (
+                      <option key={u.user_id} value={u.user_id}>
+                        {u.full_name} ({u.email})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Jabatan Tujuan</label>
+                <select
+                  required
+                  value={assignPositionId}
+                  onChange={(e) => setAssignPositionId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                >
+                  {positions
+                    .filter((p) => p.status === 'Aktif' && (isSuperAdmin || p.unit_id === session.user?.unit_id))
+                    .map((p) => (
+                      <option key={p.position_id} value={p.position_id}>
+                        {p.position_name} ({unitMap.get(p.unit_id)?.unit_code || p.unit_id})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Jenis Penugasan</label>
+                  <select
+                    value={assignType}
+                    onChange={(e) => setAssignType(e.target.value === 'Tambahan' ? 'Tambahan' : 'Utama')}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                  >
+                    <option value="Utama">Jabatan Utama</option>
+                    {isSuperAdmin && <option value="Tambahan">Penugasan Tambahan</option>}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700">Tanggal Efektif</label>
+                  <input
+                    type="date"
+                    required
+                    value={assignStartDate}
+                    onChange={(e) => setAssignStartDate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700">Catatan Penempatan</label>
+                <input
+                  type="text"
+                  value={assignNotes}
+                  onChange={(e) => setAssignNotes(e.target.value)}
+                  placeholder="Contoh: Rotasi tahun ajaran baru"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignModalOpen(false)}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="rounded-lg bg-[#14532D] px-4 py-2 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+                >
+                  {saving ? 'Menyimpan...' : 'Tetapkan Jabatan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <ConfirmModal
+        open={Boolean(confirmState?.open)}
+        title={confirmState?.title || ''}
+        description={confirmState?.message || ''}
+        confirmLabel="Ya, Lanjutkan"
+        onCancel={() => setConfirmState(null)}
+        onConfirm={() => {
+          const fn = confirmState?.onConfirm;
+          setConfirmState(null);
+          if (fn) void fn();
+        }}
+      />
+    </div>
+  );
+};
