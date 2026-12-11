@@ -6,16 +6,31 @@ import {
   CheckCircle2,
   ClipboardCheck,
   FileCheck2,
+  FolderOpen,
   RefreshCw,
+  ShieldCheck,
   Users,
   Workflow,
+  Wrench,
 } from 'lucide-react';
 import type { DashboardPayload, SessionInfo, UnitRecord } from '../../shared/schema';
 import { api } from '../lib/api';
 
 interface DashboardViewProps {
   session: SessionInfo;
-  onNavigate: (tab: 'dashboard' | 'users' | 'units' | 'setup' | 'audit' | 'deliverables') => void;
+  onNavigate: (
+    tab:
+      | 'dashboard'
+      | 'users'
+      | 'units'
+      | 'setup'
+      | 'audit'
+      | 'deliverables'
+      | 'sops'
+      | 'work_instructions'
+      | 'document_center'
+      | 'document_control'
+  ) => void;
 }
 
 const ROLE_TITLES: Record<string, string> = {
@@ -285,6 +300,146 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ session, onNavigat
         </div>
       )}
 
+      {/* Phase 3 Document & SOP Governance Strip */}
+      <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">
+              Tata Kelola SOP, Instruksi Kerja &amp; Document Center
+            </h3>
+            <p className="text-xs text-slate-500">
+              Ringkasan siklus dokumen operasional terintegrasi dari SOP_DOCUMENTS, WORK_INSTRUCTIONS, dan DOCUMENTS
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => onNavigate('sops')}
+              className="text-[#14532D] hover:underline"
+            >
+              Buka SOP →
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('work_instructions')}
+              className="text-[#14532D] hover:underline"
+            >
+              Instruksi Kerja →
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('document_center')}
+              className="text-[#14532D] hover:underline"
+            >
+              Document Center →
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('document_control')}
+              className="text-[#14532D] hover:underline"
+            >
+              Document Control →
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
+          <button
+            type="button"
+            onClick={() => onNavigate('sops')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <span className="text-[11px] font-medium text-slate-500">Total SOP</span>
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {m.total_sops}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('sops')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <span className="text-[11px] font-medium text-slate-500">SOP Published</span>
+            <p className="mt-1 font-mono text-xl font-bold text-emerald-700 tabular-nums">
+              {m.sops_published}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('sops')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <span className="text-[11px] font-medium text-slate-500">SOP Draft</span>
+            <p className="mt-1 font-mono text-xl font-bold text-slate-700 tabular-nums">
+              {m.sops_draft}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('document_control')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <span className="text-[11px] font-medium text-slate-500">SOP Menunggu</span>
+            <p className="mt-1 font-mono text-xl font-bold text-amber-700 tabular-nums">
+              {m.sops_pending_approval}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('work_instructions')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-500">Instruksi Kerja</span>
+              <Wrench className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {m.total_work_instructions}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('document_center')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-500">Total Dokumen</span>
+              <FolderOpen className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <p className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+              {m.total_documents}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('document_control')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <span className="text-[11px] font-medium text-slate-500">Mendekati Review</span>
+            <p className="mt-1 font-mono text-xl font-bold text-amber-700 tabular-nums">
+              {m.docs_due_review}
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('document_control')}
+            className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3 text-left transition-colors hover:border-[#14532D]"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-medium text-slate-500">Terlambat Review</span>
+              <ShieldCheck className="h-3.5 w-3.5 text-red-500" />
+            </div>
+            <p
+              className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                m.docs_overdue_review > 0 ? 'text-red-700' : 'text-slate-900'
+              }`}
+            >
+              {m.docs_overdue_review}
+            </p>
+          </button>
+        </div>
+      </div>
+
       {/* Charts Row */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-slate-200 bg-white p-6 lg:col-span-8">
@@ -434,7 +589,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ session, onNavigat
               {isCrossUnit ? 'Rekapitulasi 6 Unit General Affairs' : 'Ringkasan Kesiapan Unit'}
             </h3>
             <p className="text-xs text-slate-500">
-              Data langsung dari worksheet UNITS, USERS, POSITIONS, BUSINESS_PROCESSES, SOP_DOCUMENTS, dan KPI_REALIZATIONS
+              Data langsung dari worksheet UNITS, USERS, POSITIONS, BUSINESS_PROCESSES, SOP_DOCUMENTS, WORK_INSTRUCTIONS, DOCUMENTS, dan KPI_REALIZATIONS
             </p>
           </div>
           {isCrossUnit && (
@@ -456,7 +611,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ session, onNavigat
                 <th className="py-3 pr-4">Unit Head</th>
                 <th className="py-3 pr-4 text-right">Personel</th>
                 <th className="py-3 pr-4 text-right">Proses</th>
-                <th className="py-3 pr-4 text-right">SOP Approved</th>
+                <th className="py-3 pr-4 text-right">SOP Pub/Total</th>
+                <th className="py-3 pr-4 text-right">IK</th>
+                <th className="py-3 pr-4 text-right">Dokumen</th>
                 <th className="py-3 pr-4 text-right">KPI Avg</th>
                 <th className="py-3 text-right">Work Open</th>
               </tr>
@@ -478,7 +635,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ session, onNavigat
                     {u.process_count}
                   </td>
                   <td className="py-3 pr-4 text-right font-mono text-slate-800 tabular-nums">
-                    {u.sop_approved_count}/{u.sop_count}
+                    {u.sop_published_count}/{u.sop_count}
+                  </td>
+                  <td className="py-3 pr-4 text-right font-mono text-slate-800 tabular-nums">
+                    {u.wi_count}
+                  </td>
+                  <td className="py-3 pr-4 text-right font-mono text-slate-800 tabular-nums">
+                    {u.doc_count}
                   </td>
                   <td className="py-3 pr-4 text-right font-mono font-semibold text-[#14532D] tabular-nums">
                     {u.kpi_avg_pct}%

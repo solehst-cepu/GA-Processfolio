@@ -7,6 +7,7 @@ import {
   Copy,
   Edit3,
   Eye,
+  FileCheck2,
   FileText,
   GitBranch,
   GripVertical,
@@ -40,6 +41,7 @@ interface BusinessProcessesViewProps {
   initialSelectedProcessId?: string | null;
   onOpenFlowchart: (processId: string) => void;
   onOpenJobDescription?: (jdId: string) => void;
+  onCreateSopForProcess?: (processId: string) => void;
 }
 
 const PROCESS_CATEGORIES = [
@@ -101,6 +103,7 @@ export const BusinessProcessesView: React.FC<BusinessProcessesViewProps> = ({
   initialSelectedProcessId,
   onOpenFlowchart,
   onOpenJobDescription,
+  onCreateSopForProcess,
 }) => {
   const [processes, setProcesses] = useState<BusinessProcessRecord[]>([]);
   const [units, setUnits] = useState<UnitRecord[]>([]);
@@ -780,6 +783,20 @@ export const BusinessProcessesView: React.FC<BusinessProcessesViewProps> = ({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      {onCreateSopForProcess && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pid = detailData.process.process_id;
+                            setDetailData(null);
+                            onCreateSopForProcess(pid);
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-[#14532D] hover:bg-emerald-100"
+                        >
+                          <FileCheck2 className="h-3.5 w-3.5" />
+                          <span>Buat SOP</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => onOpenFlowchart(detailData.process.process_id)}

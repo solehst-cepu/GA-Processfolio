@@ -3,16 +3,20 @@ import {
   AlertTriangle,
   Building2,
   Database,
+  FileCheck2,
   FileCode2,
   FileText,
+  FolderOpen,
   GitBranch,
   History,
   LayoutDashboard,
   LogOut,
   Menu,
   RefreshCw,
+  ShieldCheck,
   Users,
   Workflow,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { SessionInfo } from '../shared/schema';
@@ -21,12 +25,16 @@ import { BusinessProcessesView } from './components/BusinessProcessesView';
 import { DashboardView } from './components/DashboardView';
 import { DatabaseSetupPanel } from './components/DatabaseSetupPanel';
 import { DeliverablesView } from './components/DeliverablesView';
+import { DocumentCenterView } from './components/DocumentCenterView';
+import { DocumentControlView } from './components/DocumentControlView';
 import { JobDescriptionsView } from './components/JobDescriptionsView';
 import { LandingPage } from './components/LandingPage';
 import { LoginScreen } from './components/LoginScreen';
 import { OrganizationView } from './components/OrganizationView';
 import { ProcessFlowchartView } from './components/ProcessFlowchartView';
+import { SopManagementView } from './components/SopManagementView';
 import { UsersView } from './components/UsersView';
+import { WorkInstructionsView } from './components/WorkInstructionsView';
 import { api, setClientSpreadsheetId, setTokenExpiredHandler } from './lib/api';
 import {
   clearAccessToken,
@@ -38,12 +46,16 @@ import {
   refreshGoogleToken,
 } from './lib/auth';
 
-type NavTab =
+export type NavTab =
   | 'dashboard'
   | 'units'
   | 'job_descriptions'
   | 'business_processes'
   | 'flowcharts'
+  | 'sops'
+  | 'work_instructions'
+  | 'document_center'
+  | 'document_control'
   | 'users'
   | 'setup'
   | 'audit'
@@ -64,23 +76,35 @@ const ROLE_DISPLAY: Record<string, string> = {
 const NAV_ITEMS: Array<{
   id: NavTab;
   label: string;
+  section: 'ORGANISASI & PROSES' | 'DOCUMENT MANAGEMENT' | 'SISTEM & KONTROL';
   icon: React.ComponentType<{ className?: string }>;
   roles?: string[];
 }> = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'units', label: 'Organisasi & Jabatan', icon: Building2 },
-  { id: 'job_descriptions', label: 'Job Description', icon: FileText },
-  { id: 'business_processes', label: 'Business Process', icon: GitBranch },
-  { id: 'flowcharts', label: 'Process Flowchart', icon: Workflow },
-  { id: 'users', label: 'Pengguna & RBAC', icon: Users },
-  { id: 'setup', label: 'Database & Drive', icon: Database, roles: ['SUPER_ADMIN', 'GA_MANAGER'] },
-  { id: 'audit', label: 'Log Audit', icon: History },
+  { id: 'dashboard', label: 'Dashboard', section: 'ORGANISASI & PROSES', icon: LayoutDashboard },
+  { id: 'units', label: 'Organisasi & Jabatan', section: 'ORGANISASI & PROSES', icon: Building2 },
+  { id: 'job_descriptions', label: 'Job Description', section: 'ORGANISASI & PROSES', icon: FileText },
+  { id: 'business_processes', label: 'Business Process', section: 'ORGANISASI & PROSES', icon: GitBranch },
+  { id: 'flowcharts', label: 'Process Flowchart', section: 'ORGANISASI & PROSES', icon: Workflow },
+  { id: 'sops', label: 'SOP Management', section: 'DOCUMENT MANAGEMENT', icon: FileCheck2 },
+  { id: 'work_instructions', label: 'Instruksi Kerja', section: 'DOCUMENT MANAGEMENT', icon: Wrench },
+  { id: 'document_center', label: 'Document Center', section: 'DOCUMENT MANAGEMENT', icon: FolderOpen },
+  { id: 'document_control', label: 'Document Control', section: 'DOCUMENT MANAGEMENT', icon: ShieldCheck },
+  { id: 'users', label: 'Pengguna & RBAC', section: 'SISTEM & KONTROL', icon: Users },
+  { id: 'setup', label: 'Database & Drive', section: 'SISTEM & KONTROL', icon: Database, roles: ['SUPER_ADMIN', 'GA_MANAGER'] },
+  { id: 'audit', label: 'Log Audit', section: 'SISTEM & KONTROL', icon: History },
   {
     id: 'deliverables',
     label: 'Apps Script & Panduan',
+    section: 'SISTEM & KONTROL',
     icon: FileCode2,
     roles: ['SUPER_ADMIN', 'GA_MANAGER'],
   },
+];
+
+const NAV_SECTIONS: Array<'ORGANISASI & PROSES' | 'DOCUMENT MANAGEMENT' | 'SISTEM & KONTROL'> = [
+  'ORGANISASI & PROSES',
+  'DOCUMENT MANAGEMENT',
+  'SISTEM & KONTROL',
 ];
 
 export default function App() {
@@ -96,6 +120,10 @@ export default function App() {
   const [focusedJdId, setFocusedJdId] = useState<string | null>(null);
   const [focusedProcessId, setFocusedProcessId] = useState<string | null>(null);
   const [focusedFlowchartProcessId, setFocusedFlowchartProcessId] = useState<string | null>(null);
+  const [focusedSopId, setFocusedSopId] = useState<string | null>(null);
+  const [createSopForProcessId, setCreateSopForProcessId] = useState<string | null>(null);
+  const [focusedWiId, setFocusedWiId] = useState<string | null>(null);
+  const [createWiForSopId, setCreateWiForSopId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [tokenNearExpiry, setTokenNearExpiry] = useState(false);
@@ -359,31 +387,48 @@ export default function App() {
           <span className="font-display text-base font-bold tracking-tight text-[#14532D] whitespace-nowrap">
             Lazuardi GA Processfolio
           </span>
-          <p className="mt-0.5 text-xs text-slate-500">General Affairs · Phase 2</p>
+          <p className="mt-0.5 text-xs text-slate-500">General Affairs · Integrated System</p>
         </div>
 
-        <nav className="flex-1 space-y-1 p-4" aria-label="Navigasi utama">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
+        <nav className="flex-1 space-y-5 overflow-y-auto p-4" aria-label="Navigasi utama">
+          {NAV_SECTIONS.map((section) => {
+            const items = visibleNav.filter((item) => item.section === section);
+            if (items.length === 0) return null;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setFocusedJdId(null);
-                  setFocusedProcessId(null);
-                  setActiveTab(item.id);
-                }}
-                className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#14532D] text-white'
-                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
-                }`}
-              >
-                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-500'}`} />
-                <span className="truncate">{item.label}</span>
-              </button>
+              <div key={section}>
+                <p className="mb-1.5 px-3 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                  {section}
+                </p>
+                <div className="space-y-1">
+                  {items.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setFocusedJdId(null);
+                          setFocusedProcessId(null);
+                          setFocusedSopId(null);
+                          setCreateSopForProcessId(null);
+                          setFocusedWiId(null);
+                          setCreateWiForSopId(null);
+                          setActiveTab(item.id);
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#14532D] text-white'
+                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-white' : 'text-slate-500'}`} />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
@@ -428,25 +473,44 @@ export default function App() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 space-y-1 p-4">
-              {visibleNav.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
+            <nav className="flex-1 space-y-4 overflow-y-auto p-4">
+              {NAV_SECTIONS.map((section) => {
+                const items = visibleNav.filter((item) => item.section === section);
+                if (items.length === 0) return null;
                 return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-3 text-sm font-medium ${
-                      active ? 'bg-[#14532D] text-white' : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
-                  </button>
+                  <div key={section}>
+                    <p className="mb-1.5 px-3 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                      {section}
+                    </p>
+                    <div className="space-y-1">
+                      {items.map((item) => {
+                        const Icon = item.icon;
+                        const active = activeTab === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              setFocusedJdId(null);
+                              setFocusedProcessId(null);
+                              setFocusedSopId(null);
+                              setCreateSopForProcessId(null);
+                              setFocusedWiId(null);
+                              setCreateWiForSopId(null);
+                              setActiveTab(item.id);
+                              setMobileMenuOpen(false);
+                            }}
+                            className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-3 text-sm font-medium ${
+                              active ? 'bg-[#14532D] text-white' : 'text-slate-700 hover:bg-slate-100'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            <span>{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
             </nav>
@@ -568,6 +632,11 @@ export default function App() {
                 setFocusedJdId(jdId);
                 setActiveTab('job_descriptions');
               }}
+              onCreateSopForProcess={(processId) => {
+                setFocusedSopId(null);
+                setCreateSopForProcessId(processId);
+                setActiveTab('sops');
+              }}
             />
           )}
           {activeTab === 'flowcharts' && (
@@ -575,6 +644,56 @@ export default function App() {
               session={session}
               onToast={showToast}
               initialProcessId={focusedFlowchartProcessId}
+            />
+          )}
+          {activeTab === 'sops' && (
+            <SopManagementView
+              session={session}
+              onToast={showToast}
+              initialSelectedSopId={focusedSopId}
+              initialCreateForProcessId={createSopForProcessId}
+              onOpenBusinessProcess={(processId) => {
+                setFocusedProcessId(processId);
+                setActiveTab('business_processes');
+              }}
+              onOpenWorkInstructions={(wiId, forSopId) => {
+                setFocusedWiId(wiId || null);
+                setCreateWiForSopId(forSopId || null);
+                setActiveTab('work_instructions');
+              }}
+            />
+          )}
+          {activeTab === 'work_instructions' && (
+            <WorkInstructionsView
+              session={session}
+              onToast={showToast}
+              initialSelectedWiId={focusedWiId}
+              initialCreateForSopId={createWiForSopId}
+              onOpenSop={(sopId) => {
+                setFocusedSopId(sopId);
+                setCreateSopForProcessId(null);
+                setActiveTab('sops');
+              }}
+            />
+          )}
+          {activeTab === 'document_center' && (
+            <DocumentCenterView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'document_control' && (
+            <DocumentControlView
+              session={session}
+              onToast={showToast}
+              onOpenSop={(sopId) => {
+                setFocusedSopId(sopId);
+                setCreateSopForProcessId(null);
+                setActiveTab('sops');
+              }}
+              onOpenWorkInstruction={(wiId) => {
+                setFocusedWiId(wiId);
+                setCreateWiForSopId(null);
+                setActiveTab('work_instructions');
+              }}
+              onOpenDocumentCenter={() => setActiveTab('document_center')}
             />
           )}
           {activeTab === 'users' && <UsersView session={session} onToast={showToast} />}

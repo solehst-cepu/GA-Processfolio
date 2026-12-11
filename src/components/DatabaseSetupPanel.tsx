@@ -12,6 +12,7 @@ import {
   DRIVE_ROOT_FOLDER_NAME,
   DRIVE_SUBFOLDERS,
   SPREADSHEET_TITLE,
+  UNIT_DRIVE_SUBFOLDERS,
   WORKSHEET_SCHEMAS,
   type SessionInfo,
 } from '../../shared/schema';
@@ -120,7 +121,7 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
               Sistem menggunakan satu spreadsheet utama{' '}
               <span className="font-mono text-xs font-medium text-slate-800">{SPREADSHEET_TITLE}</span>{' '}
-              dengan 17 worksheet serta struktur folder{' '}
+              dengan {WORKSHEET_SCHEMAS.length} worksheet serta struktur folder{' '}
               <span className="font-mono text-xs font-medium text-slate-800">{DRIVE_ROOT_FOLDER_NAME}</span>{' '}
               di Google Drive. Inisialisasi bersifat aman dan tidak menghapus data yang sudah ada.
             </p>
@@ -146,8 +147,8 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-600">
               Membuat spreadsheet <span className="font-mono">{SPREADSHEET_TITLE}</span> (jika belum
-              ada), memastikan 17 worksheet beserta header terformat rapi, membuat 7 folder Drive,
-              dan mengisi data uji 6 unit jika tabel masih kosong.
+              ada), memastikan {WORKSHEET_SCHEMAS.length} worksheet beserta header terformat rapi,
+              membuat 7 folder unit + 5 subfolder dokumen Drive, dan mengisi data awal jika tabel masih kosong.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
@@ -157,10 +158,10 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
                   setConfirmAction({
                     type: 'init',
                     title: session.spreadsheetId
-                      ? 'Sinkronkan 17 Worksheet & Folder Drive?'
+                      ? `Sinkronkan ${WORKSHEET_SCHEMAS.length} Worksheet & Folder Drive?`
                       : 'Buat Database & Folder Drive Baru?',
                     description: session.spreadsheetId
-                      ? 'Sistem akan memeriksa kelengkapan 17 worksheet, menambahkan header yang belum ada, serta membuat folder Drive yang diperlukan tanpa menghapus data eksisting.'
+                      ? `Sistem akan memeriksa kelengkapan ${WORKSHEET_SCHEMAS.length} worksheet, menambahkan kolom/header yang belum ada, serta membuat folder Drive unit dan subfolder dokumen yang diperlukan tanpa menghapus data eksisting.`
                       : `Sistem akan membuat spreadsheet "${SPREADSHEET_TITLE}" dan folder "${DRIVE_ROOT_FOLDER_NAME}" pada Google Drive Anda serta mengisi data awal 6 unit.`,
                   })
                 }
@@ -270,10 +271,12 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="rounded-xl border border-slate-200 bg-white p-6 lg:col-span-8">
-          <h3 className="text-base font-bold text-slate-900">Arsitektur 17 Worksheet Database</h3>
+          <h3 className="text-base font-bold text-slate-900">
+            Arsitektur {WORKSHEET_SCHEMAS.length} Worksheet Database
+          </h3>
           <p className="mt-1 text-xs text-slate-500">
             Seluruh worksheet terhubung menggunakan Primary ID dan Foreign ID dengan kolom audit
-            otomatis.
+            otomatis (Phase 1, Phase 2, dan Phase 3).
           </p>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -325,6 +328,19 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
               </li>
             ))}
           </ul>
+
+          <div className="mt-4 border-t border-slate-200 pt-4">
+            <p className="text-xs font-semibold text-slate-800">
+              Subfolder Otomatis Tiap Unit:
+            </p>
+            <ul className="mt-2 space-y-1">
+              {UNIT_DRIVE_SUBFOLDERS.map((sub) => (
+                <li key={sub} className="font-mono text-[11px] text-slate-600">
+                  └─ {sub}/
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </div>
 

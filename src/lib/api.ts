@@ -2,6 +2,10 @@ import type {
   AuditLogRecord,
   BusinessProcessRecord,
   DashboardPayload,
+  DocumentApprovalRecord,
+  DocumentRecord,
+  DocumentRevisionRecord,
+  DocumentSettingRecord,
   EmployeeAssignmentRecord,
   JobDescriptionRecord,
   PositionRecord,
@@ -10,8 +14,12 @@ import type {
   ProcessStepRecord,
   RoleRecord,
   SessionInfo,
+  SopDocumentRecord,
+  SopStepRecord,
   UnitRecord,
   UserRecord,
+  WorkInstructionRecord,
+  WorkInstructionStepRecord,
 } from '../../shared/schema';
 import { getAccessToken } from './auth';
 
@@ -86,6 +94,43 @@ async function apiRequest<T>(path: string, init?: RequestInit, allowAuthRetry = 
     );
   }
   return parsed;
+}
+
+async function fetchAuthenticatedBlob(path: string, allowAuthRetry = true): Promise<{
+  blob: Blob;
+  contentType: string;
+}> {
+  const token = getAccessToken();
+  if (!token) {
+    if (allowAuthRetry && tokenExpiredHandler) {
+      const renewed = await tokenExpiredHandler();
+      if (renewed) return fetchAuthenticatedBlob(path, false);
+    }
+    throw new Error('Sesi Google Workspace tidak aktif. Silakan masuk kembali.');
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+  };
+  if (activeSpreadsheetIdMemory) {
+    headers['x-spreadsheet-id'] = activeSpreadsheetIdMemory;
+  }
+
+  const res = await fetch(path, { headers });
+  if (res.status === 401 && allowAuthRetry && tokenExpiredHandler) {
+    const freshToken = await tokenExpiredHandler();
+    if (freshToken) return fetchAuthenticatedBlob(path, false);
+  }
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error || `Gagal mengambil berkas (${res.status}).`);
+  }
+
+  return {
+    blob: await res.blob(),
+    contentType: res.headers.get('content-type') || 'application/octet-stream',
+  };
 }
 
 export const api = {
@@ -399,4 +444,287 @@ export const api = {
       limit: number;
       totalPages: number;
     }>(`/api/audit-logs?page=${page}&limit=${limit}`),
+
+  // Phase 3: SOP Management
+  getSops: () =>
+    apiRequest<{ sops: SopDocumentRecord[]; stepCounts: Record<string, number> }>('/api/sops'),
+
+  getSopDetail: (sopId: string) =>
+    apiRequest<{
+      sop: SopDocumentRecord;
+      steps: SopStepRecord[];
+      workInstructions: WorkInstructionRecord[];
+      unit: UnitRecord | null;
+      process: BusinessProcessRecord | null;
+      position: PositionRecord | null;
+      jobDescription: JobDescriptionRecord | null;
+      revisions: DocumentRevisionRecord[];
+      approvals: DocumentApprovalRecord[];
+      relatedDocuments: DocumentRecord[];
+    }>(`/api/sops/${encodeURIComponent(sopId)}`),
+
+  createSop: (payload: Record<string, unknown>) =>
+    apiRequest<{ sop: SopDocumentRecord }>('/api/sops', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateSop: (sopId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ sop: SopDocumentRecord }>(`/api/sops/${encodeURIComponent(sopId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  saveSopSteps: (sopId: string, steps: Partial<SopStepRecord>[]) =>
+    apiRequest<{ steps: SopStepRecord[] }>(`/api/sops/${encodeURIComponent(sopId)}/steps`, {
+      method: 'PUT',
+      body: JSON.stringify({ steps }),
+    }),
+
+  submitSop: (sopId: string, notes?: string) =>
+    apiRequest<{ sop: SopDocumentRecord }>(`/api/sops/${encodeURIComponent(sopId)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    }),
+
+  reviewSop: (
+    sopId: string,
+    decision: 'UNDER_REVIEW' | 'REVISION_REQUIRED',
+    notes?: string
+  ) =>
+    apiRequest<{ sop: SopDocumentRecord }>(`/api/sops/${encodeURIComponent(sopId)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, notes }),
+    }),
+
+  approveSop: (sopId: string, notes?: string) =>
+    apiRequest<{ sop: SopDocumentRecord }>(`/api/sops/${encodeURIComponent(sopId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ notes }),
+    }),
+
+  publishSop: (
+    sopId: string,
+    payload?: { effective_date?: string; review_date?: string; notes?: string }
+  ) =>
+    apiRequest<{ sop: SopDocumentRecord }>(`/api/sops/${encodeURIComponent(sopId)}/publish`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  reviseSop: (
+    sopId: string,
+    payload: { bump_mode?: 'minor' | 'major'; change_summary?: string; reason?: string }
+  ) =>
+    apiRequest<{ sop: SopDocumentRecord; revision: DocumentRevisionRecord }>(
+      `/api/sops/${encodeURIComponent(sopId)}/revise`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  archiveSop: (sopId: string, status: 'Archived' | 'Obsolete' = 'Archived', notes?: string) =>
+    apiRequest<{ sop: SopDocumentRecord }>(`/api/sops/${encodeURIComponent(sopId)}/archive`, {
+      method: 'POST',
+      body: JSON.stringify({ status, notes }),
+    }),
+
+  // Phase 3: Work Instructions
+  getWorkInstructions: () =>
+    apiRequest<{
+      workInstructions: WorkInstructionRecord[];
+      stepCounts: Record<string, number>;
+    }>('/api/work-instructions'),
+
+  getWorkInstructionDetail: (wiId: string) =>
+    apiRequest<{
+      workInstruction: WorkInstructionRecord;
+      steps: WorkInstructionStepRecord[];
+      sop: SopDocumentRecord | null;
+      process: BusinessProcessRecord | null;
+      unit: UnitRecord | null;
+      position: PositionRecord | null;
+      revisions: DocumentRevisionRecord[];
+      approvals: DocumentApprovalRecord[];
+    }>(`/api/work-instructions/${encodeURIComponent(wiId)}`),
+
+  createWorkInstruction: (payload: Record<string, unknown>) =>
+    apiRequest<{ workInstruction: WorkInstructionRecord }>('/api/work-instructions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateWorkInstruction: (wiId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ workInstruction: WorkInstructionRecord }>(
+      `/api/work-instructions/${encodeURIComponent(wiId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  saveWorkInstructionSteps: (
+    wiId: string,
+    steps: Array<
+      Partial<WorkInstructionStepRecord> & {
+        image_base64?: string;
+        image_file_name?: string;
+        image_mime_type?: string;
+      }
+    >
+  ) =>
+    apiRequest<{ steps: WorkInstructionStepRecord[] }>(
+      `/api/work-instructions/${encodeURIComponent(wiId)}/steps`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ steps }),
+      }
+    ),
+
+  actWorkInstruction: (
+    wiId: string,
+    action: 'submit' | 'review' | 'approve' | 'publish' | 'revise' | 'archive',
+    payload?: Record<string, unknown>
+  ) =>
+    apiRequest<{ workInstruction: WorkInstructionRecord }>(
+      `/api/work-instructions/${encodeURIComponent(wiId)}/${action}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+
+  fetchWorkInstructionStepImageBlob: (stepId: string) =>
+    fetchAuthenticatedBlob(`/api/work-instructions/steps/${encodeURIComponent(stepId)}/image`),
+
+  // Phase 3: Document Center
+  getDocumentCategories: () =>
+    apiRequest<{ categories: string[]; settings: DocumentSettingRecord[] }>(
+      '/api/documents/categories'
+    ),
+
+  getDocuments: () =>
+    apiRequest<{ documents: DocumentRecord[]; settings: DocumentSettingRecord[] }>('/api/documents'),
+
+  getDocumentDetail: (docId: string) =>
+    apiRequest<{
+      document: DocumentRecord;
+      revisions: DocumentRevisionRecord[];
+      approvals: DocumentApprovalRecord[];
+    }>(`/api/documents/${encodeURIComponent(docId)}`),
+
+  uploadDocument: (payload: {
+    unit_id: string;
+    category: string;
+    title: string;
+    document_number?: string;
+    description?: string;
+    tags?: string;
+    process_id?: string;
+    sop_id?: string;
+    wi_id?: string;
+    effective_date?: string;
+    review_date?: string;
+    file_name: string;
+    mime_type: string;
+    file_base64: string;
+  }) =>
+    apiRequest<{ document: DocumentRecord }>('/api/documents/upload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateDocumentMetadata: (docId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ document: DocumentRecord }>(`/api/documents/${encodeURIComponent(docId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  reviseDocument: (
+    docId: string,
+    payload: {
+      file_name: string;
+      mime_type: string;
+      file_base64: string;
+      bump_mode?: 'minor' | 'major';
+      change_summary?: string;
+      reason?: string;
+    }
+  ) =>
+    apiRequest<{ document: DocumentRecord; revision: DocumentRevisionRecord }>(
+      `/api/documents/${encodeURIComponent(docId)}/revise`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  archiveDocument: (docId: string) =>
+    apiRequest<{ document: DocumentRecord }>(`/api/documents/${encodeURIComponent(docId)}/archive`, {
+      method: 'POST',
+    }),
+
+  fetchDocumentBlob: (docId: string, mode: 'preview' | 'download' = 'download') =>
+    fetchAuthenticatedBlob(
+      `/api/documents/${encodeURIComponent(docId)}/download?mode=${mode}`
+    ),
+
+  // Phase 3: Document Control & Settings
+  getDocumentControlOverview: () =>
+    apiRequest<{
+      pendingApprovals: Array<{
+        document_type: 'SOP' | 'WORK_INSTRUCTION';
+        document_id: string;
+        document_number: string;
+        title: string;
+        unit_id: string;
+        version: string;
+        status: string;
+        updated_at: string;
+      }>;
+      revisionRequired: Array<{
+        document_type: 'SOP' | 'WORK_INSTRUCTION';
+        document_id: string;
+        document_number: string;
+        title: string;
+        unit_id: string;
+        version: string;
+        review_notes: string;
+        updated_at: string;
+      }>;
+      dueForReview: Array<{
+        document_type: string;
+        document_id: string;
+        document_number: string;
+        title: string;
+        unit_id: string;
+        version: string;
+        status: string;
+        review_date: string;
+        days_remaining: number;
+      }>;
+      overdueReview: Array<{
+        document_type: string;
+        document_id: string;
+        document_number: string;
+        title: string;
+        unit_id: string;
+        version: string;
+        status: string;
+        review_date: string;
+        days_remaining: number;
+      }>;
+      revisions: DocumentRevisionRecord[];
+      approvals: DocumentApprovalRecord[];
+      settings: DocumentSettingRecord[];
+    }>('/api/document-control/overview'),
+
+  updateDocumentSettings: (
+    settings: Array<{ setting_key: string; setting_value: string; description?: string }>
+  ) =>
+    apiRequest<{ settings: DocumentSettingRecord[] }>('/api/document-control/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ settings }),
+    }),
 };

@@ -1,10 +1,13 @@
 import {
+  DOCUMENT_CATEGORIES,
   DRIVE_ROOT_FOLDER_NAME,
   DRIVE_SUBFOLDERS,
   SPREADSHEET_TITLE,
+  UNIT_DRIVE_SUBFOLDERS,
   WORKSHEET_SCHEMAS,
   type AuditLogRecord,
   type BusinessProcessRecord,
+  type DocumentSettingRecord,
   type EmployeeAssignmentRecord,
   type JobDescriptionRecord,
   type PositionRecord,
@@ -12,8 +15,13 @@ import {
   type ProcessStakeholderRecord,
   type ProcessStepRecord,
   type RoleRecord,
+  type SopDocumentRecord,
+  type SopStepRecord,
+  type UnitDriveSubfolder,
   type UnitRecord,
   type UserRecord,
+  type WorkInstructionRecord,
+  type WorkInstructionStepRecord,
 } from '../shared/schema.ts';
 import {
   evictVerifiedToken,
@@ -94,19 +102,177 @@ async function findOrCreateDriveFolder(
   return created.id;
 }
 
+export async function ensureUnitSubfolder(
+  accessToken: string,
+  unitFolderId: string,
+  subfolderName: UnitDriveSubfolder | string
+): Promise<string> {
+  return findOrCreateDriveFolder(accessToken, subfolderName, unitFolderId);
+}
+
+export async function ensureAllUnitSubfolders(
+  accessToken: string,
+  unitFolderId: string
+): Promise<Record<string, string>> {
+  const map: Record<string, string> = {};
+  const results = await Promise.all(
+    UNIT_DRIVE_SUBFOLDERS.map(async (sub) => {
+      const id = await findOrCreateDriveFolder(accessToken, sub, unitFolderId);
+      return [sub, id] as const;
+    })
+  );
+  for (const [sub, id] of results) {
+    map[sub] = id;
+  }
+  return map;
+}
+
 export async function ensureDriveStructure(accessToken: string): Promise<{
   rootFolderId: string;
   folderMap: Record<string, string>;
+  subfolderMap: Record<string, Record<string, string>>;
 }> {
   const rootFolderId = await findOrCreateDriveFolder(accessToken, DRIVE_ROOT_FOLDER_NAME);
   const folderMap: Record<string, string> = {};
+  const subfolderMap: Record<string, Record<string, string>> = {};
 
   for (const sub of DRIVE_SUBFOLDERS) {
     const id = await findOrCreateDriveFolder(accessToken, sub.folderName, rootFolderId);
     folderMap[sub.key] = id;
+    subfolderMap[sub.key] = await ensureAllUnitSubfolders(accessToken, id);
   }
 
-  return { rootFolderId, folderMap };
+  return { rootFolderId, folderMap, subfolderMap };
+}
+
+export function sanitizeDriveFileName(fileName: string): string {
+  const cleaned = String(fileName || 'document')
+    .replace(/[\r\n\t\\/:"*?<>|]+/g, '_')
+    .trim();
+  return cleaned.slice(0, 180) || 'document';
+}
+
+export async function uploadFileToDrive(
+  accessToken: string,
+  params: {
+    fileName: string;
+    mimeType: string;
+    buffer: Buffer;
+    parentFolderId: string;
+    description?: string;
+  }
+): Promise<{
+  id: string;
+  name: string;
+  mimeType: string;
+  size: string;
+  webViewLink: string;
+}> {
+  const safeName = sanitizeDriveFileName(params.fileName);
+  const boundary = `lazuardi_ga_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  const metadata = JSON.stringify({
+    name: safeName,
+    parents: [params.parentFolderId],
+    description: params.description || 'Dokumen Lazuardi GA Processfolio',
+  });
+
+  const prefix = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: ${params.mimeType}\r\n\r\n`,
+    'utf8'
+  );
+  const suffix = Buffer.from(`\r\n--${boundary}--`, 'utf8');
+  const body = Buffer.concat([prefix, params.buffer, suffix]);
+
+  const res = await fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    }
+  );
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      evictVerifiedToken(accessToken);
+      throw new GoogleTokenExpiredError(
+        'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.'
+      );
+    }
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gagal mengunggah file ke Google Drive (${res.status}): ${errText}`);
+  }
+
+  const uploaded = (await res.json()) as {
+    id: string;
+    name?: string;
+    mimeType?: string;
+    size?: string;
+    webViewLink?: string;
+  };
+
+  return {
+    id: uploaded.id,
+    name: uploaded.name || safeName,
+    mimeType: uploaded.mimeType || params.mimeType,
+    size: uploaded.size || String(params.buffer.byteLength),
+    webViewLink: uploaded.webViewLink || `https://drive.google.com/file/d/${uploaded.id}/view`,
+  };
+}
+
+export async function downloadDriveFile(
+  accessToken: string,
+  driveFileId: string
+): Promise<{ buffer: Buffer; mimeType: string; fileName: string }> {
+  const meta = await googleFetch<{ id: string; name?: string; mimeType?: string }>(
+    `${DRIVE_BASE}/${encodeURIComponent(driveFileId)}?fields=id,name,mimeType`,
+    accessToken
+  );
+
+  const res = await fetch(`${DRIVE_BASE}/${encodeURIComponent(driveFileId)}?alt=media`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      evictVerifiedToken(accessToken);
+      throw new GoogleTokenExpiredError(
+        'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.'
+      );
+    }
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gagal mengunduh file dari Google Drive (${res.status}): ${errText}`);
+  }
+
+  const arrBuf = await res.arrayBuffer();
+  return {
+    buffer: Buffer.from(arrBuf),
+    mimeType: meta.mimeType || res.headers.get('content-type') || 'application/octet-stream',
+    fileName: sanitizeDriveFileName(meta.name || 'document'),
+  };
+}
+
+export async function moveDriveFileToFolder(
+  accessToken: string,
+  driveFileId: string,
+  targetFolderId: string
+): Promise<void> {
+  const meta = await googleFetch<{ parents?: string[] }>(
+    `${DRIVE_BASE}/${encodeURIComponent(driveFileId)}?fields=parents`,
+    accessToken
+  );
+  const removeParents = (meta.parents ?? []).join(',');
+  const qs = new URLSearchParams({ addParents: targetFolderId });
+  if (removeParents) {
+    qs.set('removeParents', removeParents);
+  }
+  await googleFetch(`${DRIVE_BASE}/${encodeURIComponent(driveFileId)}?${qs.toString()}`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({}),
+  });
 }
 
 export async function findExistingSpreadsheet(accessToken: string): Promise<{
@@ -945,6 +1111,161 @@ export async function initializeDatabaseAndDrive(
       seedPayloads.push({ sheet: 'BUSINESS_PROCESSES', rows: bps as unknown as Record<string, unknown>[] });
     }
 
+    if ((currentData['DOCUMENT_SETTINGS'] ?? []).length === 0) {
+      const settings: DocumentSettingRecord[] = [
+        {
+          setting_id: 'SET-0001',
+          setting_key: 'SOP_NUMBER_PREFIX',
+          setting_value: 'SOP-LAZ-GA',
+          description: 'Prefix penomoran dokumen SOP (contoh: SOP-LAZ-GA-SEC-001)',
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          setting_id: 'SET-0002',
+          setting_key: 'IK_NUMBER_PREFIX',
+          setting_value: 'IK-LAZ-GA',
+          description: 'Prefix penomoran Instruksi Kerja (contoh: IK-LAZ-GA-SEC-001)',
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          setting_id: 'SET-0003',
+          setting_key: 'DOC_NUMBER_PREFIX',
+          setting_value: 'DOC-LAZ-GA',
+          description: 'Prefix penomoran Document Center (contoh: DOC-LAZ-GA-RES-001)',
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          setting_id: 'SET-0004',
+          setting_key: 'ACTIVE_DOCUMENT_CATEGORIES',
+          setting_value: JSON.stringify([...DOCUMENT_CATEGORIES]),
+          description: 'Daftar kategori dokumen resmi di Document Center.',
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+        {
+          setting_id: 'SET-0005',
+          setting_key: 'REVIEW_REMINDER_DAYS',
+          setting_value: '30',
+          description: 'Ambang batas hari pengingat dokumen mendekati jadwal review.',
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+      ];
+      seedPayloads.push({ sheet: 'DOCUMENT_SETTINGS', rows: settings as unknown as Record<string, unknown>[] });
+    }
+
+    if ((currentData['SOP_DOCUMENTS'] ?? []).length === 0) {
+      const todayIso = now.slice(0, 10);
+      const nextYear = new Date();
+      nextYear.setFullYear(nextYear.getFullYear() + 1);
+      const reviewIso = nextYear.toISOString().slice(0, 10);
+      const sampleSops: SopDocumentRecord[] = [
+        {
+          sop_id: 'SOP-0001',
+          sop_code: 'SOP-LAZ-GA-SEC-001',
+          document_number: 'SOP-LAZ-GA-SEC-001',
+          process_id: 'BP-0001',
+          unit_id: 'UNT-0001',
+          position_id: 'POS-0002',
+          jd_id: 'JD-0001',
+          title: 'Contoh Draft SOP: Kontrol Akses Tamu & Kendaraan Sekolah',
+          purpose: 'Contoh struktur SOP untuk menstandarkan pemeriksaan tamu, identifikasi, dan pencatatan keluar-masuk area Sekolah Lazuardi.',
+          scope: 'Gerbang utama, pos satpam, dan area tamu sekolah (contoh awal berstatus Draft).',
+          definitions: 'Tamu: setiap pihak eksternal non-siswa dan non-pegawai aktif yang memasuki area kampus.',
+          references: 'Kebijakan Keamanan Kampus Sekolah Lazuardi & BP-SEC-01.',
+          responsible_parties: 'Kepala Unit Security & Petugas Security Shift.',
+          tools_documents: 'Buku Tamu Digital, Kartu Visitor Pass, Interkom, CCTV Gerbang.',
+          procedure_summary: '1. Sambut & hentikan tamu di pos gerbang; 2. Verifikasi KTP/identitas; 3. Konfirmasi ke pihak tujuan; 4. Tukar identitas dengan Visitor Pass; 5. Rekam jam keluar.',
+          service_time_standard: 'Maksimal 3 menit per tamu pada kondisi normal.',
+          success_indicators: '100% tamu tercatat dan mengenakan Visitor Pass selama berada di area sekolah.',
+          risk_control: 'Cegah akses tidak sah dengan verifikasi telepon internal sebelum pintu gerbang dibuka.',
+          version: '1.0',
+          created_date: todayIso,
+          effective_date: '',
+          review_date: reviewIso,
+          drive_file_id: '',
+          drive_url: '',
+          status: 'Draft',
+          reviewed_by: '',
+          reviewed_at: '',
+          approved_by: '',
+          approved_at: '',
+          published_by: '',
+          published_at: '',
+          review_notes: 'Contoh struktur SOP awal (Draft). Silakan sesuaikan dan ajukan review resmi.',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+      ];
+      seedPayloads.push({ sheet: 'SOP_DOCUMENTS', rows: sampleSops as unknown as Record<string, unknown>[] });
+
+      if ((currentData['SOP_STEPS'] ?? []).length === 0) {
+        const sampleSteps: SopStepRecord[] = [
+          { step_id: 'SSTP-0001', sop_id: 'SOP-0001', step_number: '1', activity: 'Penerimaan & Sapaan di Pos Gerbang', responsible_role: 'Petugas Security Shift', description: 'Menyambut tamu dengan ramah dan menanyakan keperluan kunjungan.', document_used: 'Panduan Layanan Pos Jaga', output: 'Identifikasi tujuan tamu', time_standard: '30 detik', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+          { step_id: 'SSTP-0002', sop_id: 'SOP-0001', step_number: '2', activity: 'Verifikasi Identitas & Konfirmasi', responsible_role: 'Petugas Security Shift', description: 'Memeriksa KTP/SIM dan mengonfirmasi janji temu via telepon internal.', document_used: 'Buku Tamu Digital', output: 'Konfirmasi izin masuk', time_standard: '90 detik', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+          { step_id: 'SSTP-0003', sop_id: 'SOP-0001', step_number: '3', activity: 'Penukaran Kartu Tamu & Catat Keluar', responsible_role: 'Petugas Security Shift', description: 'Menyerahkan Visitor Pass dan mencatat jam keluar saat kartu identitas dikembalikan.', document_used: 'Visitor Pass & Log Keluar', output: 'Catatan kunjungan lengkap', time_standard: '60 detik', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        ];
+        seedPayloads.push({ sheet: 'SOP_STEPS', rows: sampleSteps as unknown as Record<string, unknown>[] });
+      }
+    }
+
+    if ((currentData['WORK_INSTRUCTIONS'] ?? []).length === 0) {
+      const todayIso = now.slice(0, 10);
+      const nextYear = new Date();
+      nextYear.setFullYear(nextYear.getFullYear() + 1);
+      const reviewIso = nextYear.toISOString().slice(0, 10);
+      const sampleWis: WorkInstructionRecord[] = [
+        {
+          wi_id: 'IK-0001',
+          ik_number: 'IK-LAZ-GA-SEC-001',
+          sop_id: 'SOP-0001',
+          process_id: 'BP-0001',
+          unit_id: 'UNT-0001',
+          position_id: 'POS-0003',
+          responsible_role: 'Petugas Security Shift',
+          title: 'Contoh Draft IK: Registrasi Visitor Pass & Pengecekan Kendaraan Tamu',
+          purpose: 'Memberikan panduan teknis langkah demi langkah bagi petugas gerbang dalam registrasi visitor pass.',
+          scope: 'Pos Utama Gerbang Sekolah Lazuardi.',
+          tools_materials: 'Perangkat Buku Tamu, Kartu Visitor Pass bernomor, Mirror Check kendaraan.',
+          safety_warnings: 'Pastikan mesin kendaraan dalam posisi netral/rem tangan aktif saat pemeriksaan bagasi.',
+          expected_result: 'Identitas tamu terdokumentasi akurat dan kendaraan terverifikasi aman.',
+          reference: 'SOP-LAZ-GA-SEC-001',
+          steps_summary: '1. Arahkan kendaraan ke jalur pemeriksaan; 2. Input data tamu; 3. Serahkan Visitor Pass bernomor.',
+          version: '1.0',
+          effective_date: todayIso,
+          review_date: reviewIso,
+          drive_file_id: '',
+          drive_url: '',
+          status: 'Draft',
+          reviewed_by: '',
+          reviewed_at: '',
+          approved_by: '',
+          approved_at: '',
+          published_by: '',
+          published_at: '',
+          review_notes: 'Contoh struktur Instruksi Kerja awal (Draft).',
+          created_at: now,
+          created_by: actorEmail,
+          updated_at: now,
+          updated_by: actorEmail,
+        },
+      ];
+      seedPayloads.push({ sheet: 'WORK_INSTRUCTIONS', rows: sampleWis as unknown as Record<string, unknown>[] });
+
+      if ((currentData['WORK_INSTRUCTION_STEPS'] ?? []).length === 0) {
+        const sampleWiSteps: WorkInstructionStepRecord[] = [
+          { step_id: 'IKS-0001', wi_id: 'IK-0001', step_number: '1', title: 'Pengarahan Kendaraan Tamu', instruction: 'Berikan isyarat tangan kepada pengemudi agar berhenti di titik periksa pos depan.', warning_note: 'Pastikan petugas mengenakan rompi reflektif saat pagi/sore.', standard_time: '30 detik', image_drive_file_id: '', image_drive_url: '', expected_output: 'Kendaraan berhenti aman', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+          { step_id: 'IKS-0002', wi_id: 'IK-0001', step_number: '2', title: 'Input Registrasi & Tukar Kartu', instruction: 'Catat nama, instansi, tujuan, dan nomor Visitor Pass lalu simpan kartu identitas di laci terkunci.', warning_note: 'Jangan pernah mengambil foto dokumen pribadi ke ponsel pribadi.', standard_time: '90 detik', image_drive_file_id: '', image_drive_url: '', expected_output: 'Visitor Pass aktif dipakai tamu', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        ];
+        seedPayloads.push({ sheet: 'WORK_INSTRUCTION_STEPS', rows: sampleWiSteps as unknown as Record<string, unknown>[] });
+      }
+    }
+
     const seedValueData: Array<{ range: string; values: string[][] }> = [];
 
     for (const payload of seedPayloads) {
@@ -976,7 +1297,7 @@ export async function initializeDatabaseAndDrive(
       action: 'INIT_DATABASE',
       entityType: 'SYSTEM',
       entityId: spreadsheetId,
-      summary: `Inisialisasi database ${WORKSHEET_SCHEMAS.length} worksheet dan ${DRIVE_SUBFOLDERS.length} folder Drive selesai`,
+      summary: `Inisialisasi database ${WORKSHEET_SCHEMAS.length} worksheet dan ${DRIVE_SUBFOLDERS.length} folder Drive beserta subfolder selesai`,
       details: { createdSheets, seededSheets, rootFolderId },
     });
 
@@ -991,16 +1312,18 @@ export async function initializeDatabaseAndDrive(
 }
 
 const migratedSpreadsheets = new Set<string>();
+const SCHEMA_MIGRATION_VERSION = 'v3_phase3';
 
 export async function ensurePhase2Migration(
   accessToken: string,
   spreadsheetId: string,
   actorEmail: string
 ): Promise<void> {
-  if (migratedSpreadsheets.has(spreadsheetId)) return;
+  const cacheTag = `${spreadsheetId}:${SCHEMA_MIGRATION_VERSION}`;
+  if (migratedSpreadsheets.has(cacheTag)) return;
 
   await withSheetLock(spreadsheetId, async () => {
-    if (migratedSpreadsheets.has(spreadsheetId)) return;
+    if (migratedSpreadsheets.has(cacheTag)) return;
 
     const meta = await getSpreadsheetMetadata(accessToken, spreadsheetId);
     const existingTitles = new Set(meta.sheets.map((s) => s.properties.title));
@@ -1099,13 +1422,15 @@ export async function ensurePhase2Migration(
         actorUserId: 'SYSTEM',
         actorEmail,
         actorRole: 'SUPER_ADMIN',
-        action: 'MIGRATE_PHASE2_SCHEMA',
+        action: 'MIGRATE_PHASE3_SCHEMA',
         entityType: 'SYSTEM',
         entityId: spreadsheetId,
-        summary: `Migrasi skema Phase 2 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
+        summary: `Migrasi skema Phase 3 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
       }).catch(() => undefined);
     }
 
-    migratedSpreadsheets.add(spreadsheetId);
+    migratedSpreadsheets.add(cacheTag);
   });
 }
+
+export const ensureSchemaMigration = ensurePhase2Migration;

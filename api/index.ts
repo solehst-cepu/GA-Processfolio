@@ -4,7 +4,7 @@ import { createApiRouter } from '../server/routes.ts';
 const app = express();
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '8mb' }));
 
 // Reconstruct original /api/* path when routed via Vercel rewrite (?__vercel_path=$1)
 app.use((req, _res, next) => {

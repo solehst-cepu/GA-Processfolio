@@ -22,6 +22,70 @@ export const DRIVE_SUBFOLDERS = [
   { key: 'GENERAL_DOCUMENTS', folderName: 'GENERAL_DOCUMENTS', unitCode: 'GEN', unitName: 'General Documents' },
 ] as const;
 
+export const UNIT_DRIVE_SUBFOLDERS = [
+  'SOP',
+  'WORK_INSTRUCTIONS',
+  'FORMS',
+  'SUPPORTING_DOCUMENTS',
+  'ARCHIVED',
+] as const;
+
+export type UnitDriveSubfolder = (typeof UNIT_DRIVE_SUBFOLDERS)[number];
+
+export const DOCUMENT_CATEGORIES = [
+  'SOP',
+  'Instruksi Kerja',
+  'Formulir',
+  'Checklist',
+  'Kebijakan',
+  'Pedoman',
+  'Manual',
+  'Dokumen Pendukung',
+  'Dokumen Lainnya',
+] as const;
+
+export type DocumentCategory = (typeof DOCUMENT_CATEGORIES)[number];
+
+export const ALLOWED_UPLOAD_EXTENSIONS = [
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'ppt',
+  'pptx',
+  'jpg',
+  'jpeg',
+  'png',
+] as const;
+
+export const ALLOWED_UPLOAD_MIME_TYPES = new Set([
+  'application/pdf',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'image/jpeg',
+  'image/png',
+]);
+
+export const MAX_UPLOAD_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB
+
+export const SOP_STATUSES = [
+  'Draft',
+  'Submitted for Review',
+  'Under Review',
+  'Revision Required',
+  'Approved',
+  'Published',
+  'Obsolete',
+  'Archived',
+] as const;
+
+export type SopStatus = (typeof SOP_STATUSES)[number];
+
 export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
   {
     name: 'USERS',
@@ -197,7 +261,7 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
   {
     name: 'SOP_DOCUMENTS',
     phase: 3,
-    description: 'Dokumen SOP standar Lazuardi dengan kontrol versi dan status approval.',
+    description: 'Dokumen SOP standar Lazuardi terintegrasi ke Unit, Jabatan, JD, dan Business Process.',
     headers: [
       'sop_id',
       'sop_code',
@@ -216,12 +280,52 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+      'document_number',
+      'position_id',
+      'jd_id',
+      'purpose',
+      'scope',
+      'definitions',
+      'references',
+      'responsible_parties',
+      'tools_documents',
+      'procedure_summary',
+      'service_time_standard',
+      'success_indicators',
+      'risk_control',
+      'created_date',
+      'reviewed_by',
+      'reviewed_at',
+      'published_by',
+      'published_at',
+      'review_notes',
+    ],
+  },
+  {
+    name: 'SOP_STEPS',
+    phase: 3,
+    description: 'Langkah kerja prosedur terurut pada setiap dokumen SOP.',
+    headers: [
+      'step_id',
+      'sop_id',
+      'step_number',
+      'activity',
+      'responsible_role',
+      'description',
+      'document_used',
+      'output',
+      'time_standard',
+      'status',
+      'created_at',
+      'created_by',
+      'updated_at',
+      'updated_by',
     ],
   },
   {
     name: 'WORK_INSTRUCTIONS',
     phase: 3,
-    description: 'Instruksi kerja teknis pendukung SOP.',
+    description: 'Instruksi kerja teknis pendukung SOP dan Business Process.',
     headers: [
       'wi_id',
       'sop_id',
@@ -234,12 +338,55 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+      'ik_number',
+      'process_id',
+      'position_id',
+      'responsible_role',
+      'purpose',
+      'scope',
+      'tools_materials',
+      'safety_warnings',
+      'expected_result',
+      'reference',
+      'version',
+      'effective_date',
+      'review_date',
+      'drive_url',
+      'reviewed_by',
+      'reviewed_at',
+      'approved_by',
+      'approved_at',
+      'published_by',
+      'published_at',
+      'review_notes',
+    ],
+  },
+  {
+    name: 'WORK_INSTRUCTION_STEPS',
+    phase: 3,
+    description: 'Langkah detail Instruksi Kerja beserta foto/ilustrasi di Google Drive.',
+    headers: [
+      'step_id',
+      'wi_id',
+      'step_number',
+      'title',
+      'instruction',
+      'warning_note',
+      'standard_time',
+      'image_drive_file_id',
+      'image_drive_url',
+      'expected_output',
+      'status',
+      'created_at',
+      'created_by',
+      'updated_at',
+      'updated_by',
     ],
   },
   {
     name: 'DOCUMENTS',
     phase: 3,
-    description: 'Metadata dokumen umum dan arsip di Google Drive.',
+    description: 'Metadata dokumen operasional Document Center yang tersimpan di Google Drive.',
     headers: [
       'doc_id',
       'unit_id',
@@ -253,6 +400,84 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'status',
       'created_at',
       'created_by',
+      'updated_at',
+      'updated_by',
+      'document_number',
+      'category',
+      'process_id',
+      'sop_id',
+      'wi_id',
+      'description',
+      'tags',
+      'file_name',
+      'file_size',
+      'effective_date',
+      'review_date',
+      'owner_user_id',
+      'uploaded_by',
+      'uploaded_at',
+    ],
+  },
+  {
+    name: 'DOCUMENT_REVISIONS',
+    phase: 3,
+    description: 'Riwayat revisi dan kontrol versi untuk SOP, Instruksi Kerja, dan Dokumen.',
+    headers: [
+      'revision_id',
+      'document_type',
+      'document_id',
+      'document_number',
+      'unit_id',
+      'version',
+      'previous_version',
+      'change_summary',
+      'reason',
+      'drive_file_id',
+      'drive_url',
+      'status',
+      'requested_by',
+      'requested_at',
+      'reviewed_by',
+      'reviewed_at',
+      'approved_by',
+      'approved_at',
+      'published_by',
+      'published_at',
+      'review_notes',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'DOCUMENT_APPROVALS',
+    phase: 3,
+    description: 'Catatan persetujuan, pemeriksaan, permintaan revisi, dan penerbitan dokumen.',
+    headers: [
+      'approval_id',
+      'document_type',
+      'document_id',
+      'document_number',
+      'unit_id',
+      'version',
+      'action',
+      'from_status',
+      'to_status',
+      'actor_user_id',
+      'actor_email',
+      'actor_role',
+      'notes',
+      'timestamp',
+    ],
+  },
+  {
+    name: 'DOCUMENT_SETTINGS',
+    phase: 3,
+    description: 'Konfigurasi penomoran dokumen dan kategori aktif oleh Super Admin.',
+    headers: [
+      'setting_id',
+      'setting_key',
+      'setting_value',
+      'description',
       'updated_at',
       'updated_by',
     ],
@@ -693,6 +918,198 @@ export interface ProcessStakeholderRecord {
   updated_by: string;
 }
 
+export interface SopDocumentRecord {
+  sop_id: string;
+  sop_code: string;
+  document_number: string;
+  process_id: string;
+  unit_id: string;
+  position_id: string;
+  jd_id: string;
+  title: string;
+  purpose: string;
+  scope: string;
+  definitions: string;
+  references: string;
+  responsible_parties: string;
+  tools_documents: string;
+  procedure_summary: string;
+  service_time_standard: string;
+  success_indicators: string;
+  risk_control: string;
+  version: string;
+  created_date: string;
+  effective_date: string;
+  review_date: string;
+  drive_file_id: string;
+  drive_url: string;
+  status: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  approved_by: string;
+  approved_at: string;
+  published_by: string;
+  published_at: string;
+  review_notes: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface SopStepRecord {
+  step_id: string;
+  sop_id: string;
+  step_number: string;
+  activity: string;
+  responsible_role: string;
+  description: string;
+  document_used: string;
+  output: string;
+  time_standard: string;
+  status: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface WorkInstructionRecord {
+  wi_id: string;
+  ik_number: string;
+  sop_id: string;
+  process_id: string;
+  unit_id: string;
+  position_id: string;
+  responsible_role: string;
+  title: string;
+  purpose: string;
+  scope: string;
+  tools_materials: string;
+  safety_warnings: string;
+  expected_result: string;
+  reference: string;
+  steps_summary: string;
+  version: string;
+  effective_date: string;
+  review_date: string;
+  drive_file_id: string;
+  drive_url: string;
+  status: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  approved_by: string;
+  approved_at: string;
+  published_by: string;
+  published_at: string;
+  review_notes: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface WorkInstructionStepRecord {
+  step_id: string;
+  wi_id: string;
+  step_number: string;
+  title: string;
+  instruction: string;
+  warning_note: string;
+  standard_time: string;
+  image_drive_file_id: string;
+  image_drive_url: string;
+  expected_output: string;
+  status: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface DocumentRecord {
+  doc_id: string;
+  document_number: string;
+  unit_id: string;
+  doc_type: string;
+  category: string;
+  process_id: string;
+  sop_id: string;
+  wi_id: string;
+  title: string;
+  description: string;
+  tags: string;
+  file_name: string;
+  file_size: string;
+  drive_file_id: string;
+  drive_folder_id: string;
+  drive_url: string;
+  mime_type: string;
+  version: string;
+  effective_date: string;
+  review_date: string;
+  owner_user_id: string;
+  uploaded_by: string;
+  uploaded_at: string;
+  status: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface DocumentRevisionRecord {
+  revision_id: string;
+  document_type: 'SOP' | 'WORK_INSTRUCTION' | 'DOCUMENT' | string;
+  document_id: string;
+  document_number: string;
+  unit_id: string;
+  version: string;
+  previous_version: string;
+  change_summary: string;
+  reason: string;
+  drive_file_id: string;
+  drive_url: string;
+  status: string;
+  requested_by: string;
+  requested_at: string;
+  reviewed_by: string;
+  reviewed_at: string;
+  approved_by: string;
+  approved_at: string;
+  published_by: string;
+  published_at: string;
+  review_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentApprovalRecord {
+  approval_id: string;
+  document_type: 'SOP' | 'WORK_INSTRUCTION' | 'DOCUMENT' | 'REVISION' | string;
+  document_id: string;
+  document_number: string;
+  unit_id: string;
+  version: string;
+  action: string;
+  from_status: string;
+  to_status: string;
+  actor_user_id: string;
+  actor_email: string;
+  actor_role: string;
+  notes: string;
+  timestamp: string;
+}
+
+export interface DocumentSettingRecord {
+  setting_id: string;
+  setting_key: string;
+  setting_value: string;
+  description: string;
+  updated_at: string;
+  updated_by: string;
+}
+
 export interface AuditLogRecord {
   log_id: string;
   timestamp: string;
@@ -734,6 +1151,9 @@ export interface UnitSummaryMetric {
   process_count: number;
   sop_count: number;
   sop_approved_count: number;
+  sop_published_count: number;
+  wi_count: number;
+  doc_count: number;
   kpi_avg_pct: number;
   work_open_count: number;
   work_pending_verify_count: number;
@@ -754,6 +1174,14 @@ export interface DashboardPayload {
     overdue_tasks: number;
     open_improvements: number;
     avg_kpi_pct: number;
+    total_sops: number;
+    sops_published: number;
+    sops_draft: number;
+    sops_pending_approval: number;
+    total_work_instructions: number;
+    total_documents: number;
+    docs_due_review: number;
+    docs_overdue_review: number;
   };
   unit_breakdown: UnitSummaryMetric[];
   monthly_kpi_trend: Array<{

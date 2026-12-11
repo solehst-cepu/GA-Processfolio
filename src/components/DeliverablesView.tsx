@@ -20,28 +20,28 @@ const DELIVERABLES: DeliverableItem[] = [
     id: 'code-gs',
     title: 'Google Apps Script Web App API',
     filename: 'Code.gs',
-    summary: '20 fungsi endpoint API (Dashboard, Users, BP, SOP, KPI, Work Logs, Evaluation) dengan LockService & RBAC.',
+    summary: 'Endpoint API lengkap Phase 1–3 (Organisasi, JD, BP, Flowchart, SOP, IK, Document Center, KPI, Audit) dengan LockService & RBAC.',
     content: codeGsRaw,
   },
   {
     id: 'init-db',
-    title: 'Skrip Inisialisasi 17 Worksheet',
+    title: 'Skrip Inisialisasi 25 Worksheet',
     filename: 'InitDatabase.gs',
-    summary: 'Membuat spreadsheet LAZUARDI_GA_PROCESSFOLIO_DATABASE dan 17 worksheet header terformat.',
+    summary: 'Membuat spreadsheet LAZUARDI_GA_PROCESSFOLIO_DATABASE dan memigrasi 25 worksheet Phase 1–3 secara non-destruktif.',
     content: initDatabaseGsRaw,
   },
   {
     id: 'init-drive',
-    title: 'Skrip Inisialisasi Folder Drive',
+    title: 'Skrip Inisialisasi Folder & Subfolder Drive',
     filename: 'InitDrive.gs',
-    summary: 'Membuat folder root LAZUARDI_GA_PROCESSFOLIO beserta 7 subfolder unit kerja.',
+    summary: 'Membuat folder root LAZUARDI_GA_PROCESSFOLIO, 7 folder unit kerja, dan 5 subfolder dokumen di tiap unit.',
     content: initDriveGsRaw,
   },
   {
     id: 'api-docs',
     title: 'Dokumentasi API Backend',
     filename: 'API_DOCS.md',
-    summary: 'Referensi header autentikasi, pembatasan peran, dan daftar endpoint Express & GAS.',
+    summary: 'Referensi header autentikasi, pembatasan peran, dan seluruh endpoint Express & GAS (Phase 1–3).',
     content: apiDocsRaw,
   },
   {
@@ -53,9 +53,9 @@ const DELIVERABLES: DeliverableItem[] = [
   },
   {
     id: 'testing-checklist',
-    title: 'Checklist Pengujian Phase 1',
+    title: 'Checklist Pengujian Phase 1–3',
     filename: 'TESTING_CHECKLIST.md',
-    summary: 'Daftar verifikasi keamanan, RBAC, database 17 sheet, dan Drive.',
+    summary: 'Daftar verifikasi keamanan, RBAC, 25 worksheet, Drive subfolder, SOP, IK, dan Document Center.',
     content: testingChecklistRaw,
   },
 ];
@@ -89,8 +89,8 @@ export const DeliverablesView: React.FC = () => {
           Paket Deliverable Apps Script & Panduan Deployment
         </h2>
         <p className="mt-1 text-xs text-slate-500">
-          Salin atau unduh langsung skrip Google Apps Script, inisialisasi 17 worksheet, panduan
-          Vercel, dan checklist pengujian Phase 1.
+          Salin atau unduh langsung skrip Google Apps Script, inisialisasi 25 worksheet &amp; Drive
+          subfolder, dokumentasi API, panduan Vercel, serta checklist pengujian Phase 1–3.
         </p>
       </div>
 

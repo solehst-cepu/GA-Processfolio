@@ -32,6 +32,7 @@ import {
 import {
   appendSheetRows,
   batchGetSheets,
+  ensureAllUnitSubfolders,
   ensureDriveStructure,
   ensurePhase2Migration,
   findExistingSpreadsheet,
@@ -43,6 +44,7 @@ import {
   updateSheetRowById,
   writeAuditLog,
 } from './sheetsClient.ts';
+import { registerPhase3Routes } from './phase3Routes.ts';
 
 interface AuthContext {
   accessToken: string;
@@ -402,6 +404,9 @@ export function createApiRouter(): Router {
         'POSITIONS',
         'BUSINESS_PROCESSES',
         'SOP_DOCUMENTS',
+        'WORK_INSTRUCTIONS',
+        'DOCUMENTS',
+        'DOCUMENT_SETTINGS',
         'KPI_INDICATORS',
         'KPI_REALIZATIONS',
         'WORK_LOGS',
@@ -414,6 +419,9 @@ export function createApiRouter(): Router {
       const allPositions = (data['POSITIONS'] ?? []) as unknown as PositionRecord[];
       const allBps = data['BUSINESS_PROCESSES'] ?? [];
       const allSops = data['SOP_DOCUMENTS'] ?? [];
+      const allWis = data['WORK_INSTRUCTIONS'] ?? [];
+      const allDocs = data['DOCUMENTS'] ?? [];
+      const docSettings = data['DOCUMENT_SETTINGS'] ?? [];
       const allKpiReal = data['KPI_REALIZATIONS'] ?? [];
       const allWorkLogs = data['WORK_LOGS'] ?? [];
       const allImprovements = data['IMPROVEMENT_ACTIONS'] ?? [];
@@ -434,10 +442,32 @@ export function createApiRouter(): Router {
       );
       const scopedBps = allBps.filter((b) => b.status !== 'Archived' && scopedUnitIds.has(b.unit_id));
       const scopedSops = allSops.filter((s) => s.status !== 'Obsolete' && s.status !== 'Archived' && scopedUnitIds.has(s.unit_id));
-      const approvedSops = scopedSops.filter((s) => s.status === 'Approved');
+      const approvedSops = scopedSops.filter((s) => s.status === 'Approved' || s.status === 'Published');
+      const publishedSopsCount = scopedSops.filter((s) => s.status === 'Published').length;
+      const draftSopsCount = scopedSops.filter((s) => s.status === 'Draft' || s.status === 'Revision Required').length;
       const pendingApprovals = scopedSops.filter(
-        (s) => s.status === 'Submitted' || s.status === 'Under Review'
+        (s) => s.status === 'Submitted' || s.status === 'Submitted for Review' || s.status === 'Under Review' || s.status === 'Approved'
       ).length;
+
+      const scopedWis = allWis.filter((w) => w.status !== 'Obsolete' && w.status !== 'Archived' && scopedUnitIds.has(w.unit_id));
+      const scopedDocs = allDocs.filter((d) => d.status !== 'Archived' && scopedUnitIds.has(d.unit_id));
+
+      const reminderSetting = docSettings.find((s) => s.setting_key === 'REVIEW_REMINDER_DAYS')?.setting_value;
+      const reminderDays = parseInt(String(reminderSetting || '30'), 10) || 30;
+      const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
+      const soonMs = todayMs + reminderDays * 86_400_000;
+      let docsDueReview = 0;
+      let docsOverdueReview = 0;
+      const inspectReview = (row: Record<string, string>) => {
+        if (!row.review_date || ['Archived', 'Obsolete'].includes(row.status)) return;
+        const rMs = new Date(String(row.review_date).slice(0, 10)).getTime();
+        if (Number.isNaN(rMs)) return;
+        if (rMs < todayMs) docsOverdueReview++;
+        else if (rMs <= soonMs) docsDueReview++;
+      };
+      scopedSops.forEach(inspectReview);
+      scopedWis.forEach(inspectReview);
+      scopedDocs.forEach(inspectReview);
 
       const scopedWorkLogs = allWorkLogs.filter((w) => {
         if (!scopedUnitIds.has(w.unit_id)) return false;
@@ -481,8 +511,11 @@ export function createApiRouter(): Router {
         const uUsers = allUsers.filter((usr) => usr.unit_id === u.unit_id && usr.status === 'Aktif');
         const uPositions = allPositions.filter((p) => p.unit_id === u.unit_id && p.status === 'Aktif');
         const uBps = allBps.filter((b) => b.unit_id === u.unit_id && b.status !== 'Archived');
-        const uSops = allSops.filter((s) => s.unit_id === u.unit_id && s.status !== 'Obsolete');
-        const uApprovedSops = uSops.filter((s) => s.status === 'Approved');
+        const uSops = allSops.filter((s) => s.unit_id === u.unit_id && s.status !== 'Obsolete' && s.status !== 'Archived');
+        const uApprovedSops = uSops.filter((s) => s.status === 'Approved' || s.status === 'Published');
+        const uPublishedSops = uSops.filter((s) => s.status === 'Published');
+        const uWis = allWis.filter((w) => w.unit_id === u.unit_id && w.status !== 'Obsolete' && w.status !== 'Archived');
+        const uDocs = allDocs.filter((d) => d.unit_id === u.unit_id && d.status !== 'Archived');
         const uKpis = allKpiReal.filter((k) => k.unit_id === u.unit_id);
         const uAvgKpi =
           uKpis.length > 0
@@ -509,6 +542,9 @@ export function createApiRouter(): Router {
           process_count: uBps.length,
           sop_count: uSops.length,
           sop_approved_count: uApprovedSops.length,
+          sop_published_count: uPublishedSops.length,
+          wi_count: uWis.length,
+          doc_count: uDocs.length,
           kpi_avg_pct: uAvgKpi,
           work_open_count: uOpenWorks,
           work_pending_verify_count: uVerifyWorks,
@@ -575,6 +611,14 @@ export function createApiRouter(): Router {
           overdue_tasks: overdueTasks,
           open_improvements: openImprovements,
           avg_kpi_pct: avgKpi,
+          total_sops: scopedSops.length,
+          sops_published: publishedSopsCount,
+          sops_draft: draftSopsCount,
+          sops_pending_approval: pendingApprovals,
+          total_work_instructions: scopedWis.length,
+          total_documents: scopedDocs.length,
+          docs_due_review: docsDueReview,
+          docs_overdue_review: docsOverdueReview,
         },
         unit_breakdown: unitBreakdown,
         monthly_kpi_trend: monthlyTrend,
@@ -855,6 +899,7 @@ export function createApiRouter(): Router {
         if (folderRes.ok) {
           const folderData = (await folderRes.json()) as { id: string };
           drive_folder_id = folderData.id;
+          await ensureAllUnitSubfolders(ctx.accessToken, drive_folder_id).catch(() => undefined);
         }
       }
 
@@ -2566,6 +2611,12 @@ export function createApiRouter(): Router {
     } catch (err) {
       sendRouteError(res, err, 'Gagal memuat log audit.');
     }
+  });
+
+  registerPhase3Routes(router, {
+    requireGoogleAuth,
+    requireRegisteredUser,
+    sendRouteError,
   });
 
   return router;
