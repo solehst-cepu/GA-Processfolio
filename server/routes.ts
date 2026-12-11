@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
 import {
   WORKSHEET_SCHEMAS,
+  toPublicPortalSummary,
   type AuditLogRecord,
   type BusinessProcessRecord,
   type DashboardPayload,
@@ -19,12 +20,14 @@ import {
   type UserRecord,
 } from '../shared/schema.ts';
 import {
+  getPublicPortalSummary,
   getRuntimeConfig,
   hasRolePrivilege,
   isEmailPermitted,
   isGoogleAuthError,
   isValidSpreadsheetId,
   setActiveSpreadsheet,
+  setPublicPortalSummary,
   updateDomainPolicy,
   verifyGoogleAccessToken,
   type VerifiedGoogleIdentity,
@@ -198,6 +201,11 @@ export function createApiRouter(): Router {
 
   router.get('/health', (_req, res) => {
     res.json({ status: 'ok', service: 'lazuardi-ga-processfolio', timestamp: new Date().toISOString() });
+  });
+
+  // Public anonymized aggregate dashboard summary (zero PII/tokens) for landing page sync
+  router.get('/public/dashboard-summary', (_req, res) => {
+    res.json(getPublicPortalSummary());
   });
 
   // 1. Session & Auth Check
@@ -626,6 +634,10 @@ export function createApiRouter(): Router {
         recent_work_logs: recentWorkLogs,
         recent_audit_logs: recentAudits,
       };
+
+      if (isCrossUnitRole && !requestedUnitFilter) {
+        setPublicPortalSummary(toPublicPortalSummary(payload, 'live'));
+      }
 
       res.json(payload);
     } catch (err) {

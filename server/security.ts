@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import type { RoleCode } from '../shared/schema.ts';
+import fs from 'node:fs';
+import {
+  BASELINE_PORTAL_SUMMARY,
+  type PublicPortalSummary,
+  type RoleCode,
+} from '../shared/schema.ts';
 
 export interface VerifiedGoogleIdentity {
   email: string;
@@ -208,3 +213,35 @@ export function isValidSpreadsheetId(id: string): boolean {
 export function hasRolePrivilege(role: RoleCode, allowed: RoleCode[]): boolean {
   return allowed.includes(role);
 }
+
+const PUBLIC_SUMMARY_TMP_PATH = '/tmp/lazuardi-ga-public-summary.json';
+let cachedPublicSummary: PublicPortalSummary | null = null;
+
+export function setPublicPortalSummary(summary: PublicPortalSummary): void {
+  cachedPublicSummary = summary;
+  try {
+    fs.writeFileSync(PUBLIC_SUMMARY_TMP_PATH, JSON.stringify(summary), 'utf8');
+  } catch {
+    // Ignore read-only filesystem edge cases
+  }
+}
+
+export function getPublicPortalSummary(): PublicPortalSummary {
+  if (cachedPublicSummary) {
+    return cachedPublicSummary;
+  }
+  try {
+    if (fs.existsSync(PUBLIC_SUMMARY_TMP_PATH)) {
+      const raw = fs.readFileSync(PUBLIC_SUMMARY_TMP_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as PublicPortalSummary;
+      if (parsed && parsed.metrics && Array.isArray(parsed.unit_breakdown)) {
+        cachedPublicSummary = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed temp cache
+  }
+  return BASELINE_PORTAL_SUMMARY;
+}
+

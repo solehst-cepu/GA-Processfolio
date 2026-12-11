@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   ArrowRight,
@@ -25,6 +25,12 @@ import {
   Utensils,
   X,
 } from 'lucide-react';
+import {
+  BASELINE_PORTAL_SUMMARY,
+  PUBLIC_SUMMARY_STORAGE_KEY,
+  type PublicPortalSummary,
+} from '../../shared/schema';
+import { api } from '../lib/api';
 
 interface LandingPageProps {
   onNavigateLogin: () => void;
@@ -190,15 +196,6 @@ const KEY_FEATURES = [
   },
 ];
 
-const ILLUSTRATIVE_PREVIEW_UNITS = [
-  { name: 'Security', kpi: 96.4, sop: '8/8 Approved', pending: 1 },
-  { name: 'Resources', kpi: 93.8, sop: '7/8 Approved', pending: 2 },
-  { name: 'Driver & Transportation', kpi: 95.1, sop: '6/7 Approved', pending: 1 },
-  { name: 'Information Technology', kpi: 97.9, sop: '9/9 Approved', pending: 0 },
-  { name: 'Kantin & Lazmart', kpi: 91.5, sop: '6/7 Approved', pending: 2 },
-  { name: 'Antar Jemput Sekolah', kpi: 94.2, sop: '6/6 Approved', pending: 1 },
-];
-
 const PDCA_ITEMS = [
   {
     phase: 'PLAN',
@@ -226,10 +223,28 @@ const PDCA_ITEMS = [
   },
 ];
 
+function readCachedPortalSummary(): PublicPortalSummary {
+  if (typeof window === 'undefined') return BASELINE_PORTAL_SUMMARY;
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_SUMMARY_STORAGE_KEY);
+    if (!raw) return BASELINE_PORTAL_SUMMARY;
+    const parsed = JSON.parse(raw) as PublicPortalSummary;
+    if (parsed && parsed.metrics && Array.isArray(parsed.unit_breakdown)) {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed local cache
+  }
+  return BASELINE_PORTAL_SUMMARY;
+}
+
 export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [selectedUnit, setSelectedUnit] = useState<UnitDetailInfo | null>(null);
-  const [previewScope, setPreviewScope] = useState<'ALL' | 'TOP'>('ALL');
+  const [previewScope, setPreviewScope] = useState<'ALL' | 'DOCUMENTED'>('ALL');
+  const [portalSummary, setPortalSummary] = useState<PublicPortalSummary>(() =>
+    readCachedPortalSummary()
+  );
 
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -237,6 +252,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
   const [contactMessage, setContactMessage] = useState('');
   const [contactSent, setContactSent] = useState(false);
   const [contactError, setContactError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api.getPublicDashboardSummary().then((remote) => {
+      if (!active || !remote) return;
+      setPortalSummary((current) => {
+        if (remote.source === 'live') {
+          if (
+            current.source === 'live' &&
+            current.updated_at &&
+            remote.updated_at &&
+            current.updated_at > remote.updated_at
+          ) {
+            return current;
+          }
+          try {
+            window.localStorage.setItem(PUBLIC_SUMMARY_STORAGE_KEY, JSON.stringify(remote));
+          } catch {
+            // Ignore storage errors
+          }
+          return remote;
+        }
+        return current.source === 'live' ? current : remote;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const scrollToSection = (id: string) => {
     setMobileNavOpen(false);
@@ -259,10 +303,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
     setContactMessage('');
   };
 
+  const m = portalSummary.metrics;
+  const documentedUnitsCount = portalSummary.unit_breakdown.filter(
+    (u) => u.sop_count > 0 || u.wi_count > 0 || u.doc_count > 0 || u.kpi_avg_pct > 0
+  ).length;
   const visiblePreviewUnits =
-    previewScope === 'TOP'
-      ? ILLUSTRATIVE_PREVIEW_UNITS.filter((u) => u.kpi >= 94)
-      : ILLUSTRATIVE_PREVIEW_UNITS;
+    previewScope === 'DOCUMENTED'
+      ? portalSummary.unit_breakdown.filter(
+          (u) => u.sop_count > 0 || u.wi_count > 0 || u.doc_count > 0 || u.kpi_avg_pct > 0
+        )
+      : portalSummary.unit_breakdown;
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-white text-slate-900">
@@ -423,7 +473,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               </div>
             </div>
 
-            {/* Hero Right Column: Modern Dashboard Illustration */}
+            {/* Hero Right Column: Synchronized Portal Dashboard Card */}
             <div className="flex flex-col justify-center lg:col-span-6">
               <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
@@ -432,84 +482,100 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                       GA Executive Control Tower
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      Ilustrasi KPI, Alur Kerja, SOP &amp; Monitoring Unit
+                      {portalSummary.source === 'live'
+                        ? 'Data Sinkron Portal Processfolio · Live'
+                        : 'Data Standar Awal Portal Processfolio'}
                     </p>
                   </div>
                   <span className="font-mono text-xs font-semibold text-[#14532D] tabular-nums">
-                    KPI 94.8%
+                    KPI {m.avg_kpi_pct}%
                   </span>
                 </div>
 
                 {/* Top Summary Numbers */}
                 <div className="mt-4 grid grid-cols-3 gap-3">
                   <div className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3">
-                    <p className="text-[11px] text-slate-500">SOP Approved</p>
+                    <p className="text-[11px] text-slate-500">Unit &amp; Personel</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                      {m.total_units}{' '}
+                      <span className="text-xs font-medium text-slate-500">
+                        ({m.total_employees} staf)
+                      </span>
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3">
+                    <p className="text-[11px] text-slate-500">Business Process</p>
+                    <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                      {m.total_processes}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3">
+                    <p className="text-[11px] text-slate-500">SOP Published</p>
                     <p className="mt-1 font-mono text-lg font-bold text-[#14532D] tabular-nums">
-                      92%
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3">
-                    <p className="text-[11px] text-slate-500">Active Workflows</p>
-                    <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                      34
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-3">
-                    <p className="text-[11px] text-slate-500">Unit Active</p>
-                    <p className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                      6/6
+                      {m.sops_published}/{m.total_sops}
                     </p>
                   </div>
                 </div>
 
-                {/* Mini SVG KPI Chart + Workflow Bar */}
+                {/* Mini SVG KPI Chart + Workflow & Document Status */}
                 <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="rounded-lg border border-slate-200 p-3.5">
                     <div className="flex items-center justify-between text-xs font-semibold text-slate-800">
                       <span>Tren KPI Bulanan</span>
-                      <span className="font-mono text-[11px] text-emerald-700">+4.2%</span>
+                      <span className="font-mono text-[11px] text-[#14532D] tabular-nums">
+                        {m.avg_kpi_pct}%
+                      </span>
                     </div>
-                    <svg viewBox="0 0 220 84" className="mt-3 h-20 w-full">
-                      {[86, 89, 91, 93, 95, 96].map((val, i) => {
-                        const h = ((val - 75) / 25) * 60;
-                        const x = 10 + i * 35;
-                        const y = 72 - h;
-                        return (
-                          <g key={i}>
-                            <rect
-                              x={x}
-                              y={y}
-                              width="20"
-                              height={h}
-                              rx="3"
-                              fill={i === 5 ? '#14532D' : '#86EFAC'}
-                            />
-                          </g>
-                        );
-                      })}
-                      <line x1="6" y1="74" x2="214" y2="74" stroke="#E2E8F0" strokeWidth="1" />
-                    </svg>
+                    {portalSummary.monthly_kpi_trend.length === 0 ? (
+                      <div className="mt-3 flex h-20 items-center justify-center rounded-md border border-dashed border-slate-200 px-3 text-center text-[11px] text-slate-500">
+                        Belum ada realisasi KPI bulanan · Target standar 100%
+                      </div>
+                    ) : (
+                      <svg viewBox="0 0 220 84" className="mt-3 h-20 w-full">
+                        {portalSummary.monthly_kpi_trend.slice(-6).map((pt, i, arr) => {
+                          const clamped = Math.max(0, Math.min(120, pt.actual));
+                          const h = Math.max(3, (clamped / 120) * 62);
+                          const slot = 200 / Math.max(1, arr.length);
+                          const barW = Math.min(22, slot * 0.58);
+                          const x = 10 + i * slot + (slot - barW) / 2;
+                          const y = 72 - h;
+                          return (
+                            <g key={pt.month}>
+                              <rect
+                                x={x}
+                                y={y}
+                                width={barW}
+                                height={h}
+                                rx="3"
+                                fill={i === arr.length - 1 ? '#14532D' : '#86EFAC'}
+                              />
+                            </g>
+                          );
+                        })}
+                        <line x1="6" y1="74" x2="214" y2="74" stroke="#E2E8F0" strokeWidth="1" />
+                      </svg>
+                    )}
                   </div>
 
                   <div className="rounded-lg border border-slate-200 p-3.5">
-                    <p className="text-xs font-semibold text-slate-800">Status Alur SOP &amp; Work</p>
+                    <p className="text-xs font-semibold text-slate-800">Status Dokumen &amp; Kerja</p>
                     <div className="mt-3 space-y-2.5 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-600">SOP Disetujui</span>
-                        <span className="font-mono font-semibold text-emerald-700 tabular-nums">
-                          42
+                        <span className="text-slate-600">SOP Draft / Review</span>
+                        <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                          {m.sops_draft} / {m.sops_pending_approval}
                         </span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-600">Verifikasi Work Log</span>
-                        <span className="font-mono font-semibold text-amber-700 tabular-nums">
-                          7
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-600">Audit PDCA Selesai</span>
+                        <span className="text-slate-600">Instruksi Kerja &amp; Dok</span>
                         <span className="font-mono font-semibold text-[#14532D] tabular-nums">
-                          12
+                          {m.total_work_instructions} IK · {m.total_documents} Dok
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-600">Tugas Open / PDCA</span>
+                        <span className="font-mono font-semibold text-amber-700 tabular-nums">
+                          {m.overdue_tasks} / {m.open_improvements}
                         </span>
                       </div>
                     </div>
@@ -520,14 +586,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                 <div className="mt-4 border-t border-slate-100 pt-3.5">
                   <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500">
                     <span>Unit Monitoring</span>
-                    <span>Capaian KPI</span>
+                    <span>Proses · SOP Pub · KPI</span>
                   </div>
                   <div className="mt-2 space-y-2 text-xs">
-                    {ILLUSTRATIVE_PREVIEW_UNITS.slice(0, 3).map((u) => (
-                      <div key={u.name} className="flex items-center justify-between">
-                        <span className="font-medium text-slate-800">{u.name}</span>
-                        <span className="font-mono font-semibold text-[#14532D] tabular-nums">
-                          {u.kpi}%
+                    {portalSummary.unit_breakdown.slice(0, 3).map((u) => (
+                      <div key={u.unit_id} className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-slate-800 truncate">{u.unit_name}</span>
+                        <span className="font-mono font-semibold text-[#14532D] tabular-nums whitespace-nowrap">
+                          {u.process_count} BP · {u.sop_published_count}/{u.sop_count} SOP · {u.kpi_avg_pct}%
                         </span>
                       </div>
                     ))}
@@ -737,13 +803,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
           </div>
         </section>
 
-        {/* 8. Dashboard Preview Section */}
+        {/* 8. Dashboard Preview Section (Synchronized with Portal) */}
         <section id="dashboard-preview" className="border-b border-slate-200 bg-white py-16 lg:py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
               <div>
                 <p className="text-xs font-semibold tracking-wider text-[#166534] uppercase">
-                  Interactive Preview · Illustrative Data
+                  {portalSummary.source === 'live'
+                    ? 'Sinkronisasi Data Live · Portal Processfolio'
+                    : 'Data Standar Awal · Portal Processfolio'}
                 </p>
                 <h2 className="mt-2 font-display text-3xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
                   Operational Performance at a Glance
@@ -760,94 +828,160 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  All 6 Units
+                  Semua Unit ({portalSummary.unit_breakdown.length})
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPreviewScope('TOP')}
+                  onClick={() => setPreviewScope('DOCUMENTED')}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    previewScope === 'TOP'
+                    previewScope === 'DOCUMENTED'
                       ? 'bg-white text-slate-900 shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  KPI &ge; 94%
+                  Ada Dokumen / KPI ({documentedUnitsCount})
                 </button>
               </div>
             </div>
 
             <div className="mt-8 rounded-xl border border-slate-200 bg-[#F4F6F5] p-5 sm:p-6">
-              {/* Top Metric Strip */}
+              {/* Primary Metric Strip (Matches DashboardView) */}
               <div className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
                 <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <p className="text-xs text-slate-500">Total GA Units</p>
+                  <p className="text-xs text-slate-500">Total Unit &amp; Personel</p>
                   <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                    6
+                    {m.total_units}{' '}
+                    <span className="text-xs font-normal text-slate-500">
+                      ({m.total_employees} staf)
+                    </span>
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-4">
                   <p className="text-xs text-slate-500">Business Processes</p>
                   <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                    34
+                    {m.total_processes}
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <p className="text-xs text-slate-500">Active SOPs</p>
+                  <p className="text-xs text-slate-500">SOP (Pub / Total)</p>
                   <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                    42
+                    {m.sops_published}/{m.total_sops}
                   </p>
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <p className="text-xs text-slate-500">KPI Achievement</p>
+                  <p className="text-xs text-slate-500">Instruksi Kerja (IK)</p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                    {m.total_work_instructions}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Document Center</p>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                    {m.total_documents}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white p-4">
+                  <p className="text-xs text-slate-500">Rata-rata KPI</p>
                   <p className="mt-1.5 font-mono text-2xl font-bold text-[#14532D] tabular-nums">
-                    94.8%
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <p className="text-xs text-slate-500">Pending Tasks</p>
-                  <p className="mt-1.5 font-mono text-2xl font-bold text-amber-700 tabular-nums">
-                    7
-                  </p>
-                </div>
-                <div className="rounded-lg border border-slate-200 bg-white p-4">
-                  <p className="text-xs text-slate-500">Improvement Status</p>
-                  <p className="mt-1.5 font-mono text-sm font-bold text-emerald-700 tabular-nums">
-                    12 Selesai · 4 Aktif
+                    {m.avg_kpi_pct}%
                   </p>
                 </div>
               </div>
 
-              {/* Unit Performance Table inside Mockup */}
+              {/* Phase 3 Document & PDCA Governance Sub-strip */}
+              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+                  <p className="text-[11px] text-slate-500">SOP Draft / Revisi</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-slate-800 tabular-nums">
+                    {m.sops_draft}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+                  <p className="text-[11px] text-slate-500">SOP Menunggu Approval</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-amber-700 tabular-nums">
+                    {m.sops_pending_approval}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+                  <p className="text-[11px] text-slate-500">Mendekati / Lewat Review</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-slate-800 tabular-nums">
+                    {m.docs_due_review} / {m.docs_overdue_review}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+                  <p className="text-[11px] text-slate-500">Tugas Tertunda / PDCA</p>
+                  <p className="mt-0.5 font-mono text-base font-bold text-slate-800 tabular-nums">
+                    {m.overdue_tasks} / {m.open_improvements}
+                  </p>
+                </div>
+              </div>
+
+              {/* Unit Breakdown Table (Matches Portal Rekapitulasi 6 Unit) */}
               <div className="mt-6 rounded-lg border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-bold text-slate-900">
-                    Unit Performance Summary (Sample Illustration)
+                    Rekapitulasi {portalSummary.unit_breakdown.length} Unit General Affairs
                   </h3>
-                  <span className="text-xs text-slate-500">Periode Simulasi</span>
+                  <span className="text-xs text-slate-500">
+                    {portalSummary.source === 'live' && portalSummary.updated_at
+                      ? `Diperbarui ${new Date(portalSummary.updated_at).toLocaleString('id-ID')}`
+                      : 'Data Baseline Portal Processfolio'}
+                  </span>
                 </div>
                 <div className="mt-4 overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500">
-                        <th className="py-2.5 pr-4">Unit Name</th>
-                        <th className="py-2.5 pr-4">SOP Readiness</th>
-                        <th className="py-2.5 pr-4 text-right">Pending Tasks</th>
-                        <th className="py-2.5 text-right">KPI Achievement</th>
+                        <th className="py-2.5 pr-4">Unit</th>
+                        <th className="py-2.5 pr-4 text-right">Personel</th>
+                        <th className="py-2.5 pr-4 text-right">Proses</th>
+                        <th className="py-2.5 pr-4 text-right">SOP Pub/Total</th>
+                        <th className="py-2.5 pr-4 text-right">IK</th>
+                        <th className="py-2.5 pr-4 text-right">Dokumen</th>
+                        <th className="py-2.5 pr-4 text-right">KPI Avg</th>
+                        <th className="py-2.5 text-right">Work Open</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {visiblePreviewUnits.map((u) => (
-                        <tr key={u.name} className="hover:bg-slate-50/60">
-                          <td className="py-3 pr-4 font-semibold text-slate-900">{u.name}</td>
-                          <td className="py-3 pr-4 font-mono text-xs text-slate-600">{u.sop}</td>
-                          <td className="py-3 pr-4 text-right font-mono text-xs text-slate-700 tabular-nums">
-                            {u.pending}
-                          </td>
-                          <td className="py-3 text-right font-mono font-bold text-[#14532D] tabular-nums">
-                            {u.kpi}%
+                      {visiblePreviewUnits.length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="py-6 text-center text-xs text-slate-500">
+                            Belum ada unit yang memenuhi filter ini.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        visiblePreviewUnits.map((u) => (
+                          <tr key={u.unit_id} className="hover:bg-slate-50/60">
+                            <td className="py-3 pr-4">
+                              <p className="font-semibold text-slate-900">{u.unit_name}</p>
+                              <p className="font-mono text-[11px] text-slate-500">
+                                {u.unit_code} · {u.unit_id}
+                              </p>
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {u.staff_count}
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {u.process_count}
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {u.sop_published_count}/{u.sop_count}
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {u.wi_count}
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {u.doc_count}
+                            </td>
+                            <td className="py-3 pr-4 text-right font-mono font-bold text-[#14532D] tabular-nums">
+                              {u.kpi_avg_pct}%
+                            </td>
+                            <td className="py-3 text-right font-mono text-xs text-slate-700 tabular-nums">
+                              {u.work_open_count}
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>

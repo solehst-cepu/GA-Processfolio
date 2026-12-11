@@ -13,7 +13,13 @@ import {
   Workflow,
   Wrench,
 } from 'lucide-react';
-import type { DashboardPayload, SessionInfo, UnitRecord } from '../../shared/schema';
+import {
+  PUBLIC_SUMMARY_STORAGE_KEY,
+  toPublicPortalSummary,
+  type DashboardPayload,
+  type SessionInfo,
+  type UnitRecord,
+} from '../../shared/schema';
 import { api } from '../lib/api';
 
 interface DashboardViewProps {
@@ -80,6 +86,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({ session, onNavigat
       ]);
       setData(dash);
       setUnits(unitsRes.units.filter((u) => u.status !== 'Archived'));
+      if (isCrossUnit && !selectedUnitId) {
+        try {
+          window.localStorage.setItem(
+            PUBLIC_SUMMARY_STORAGE_KEY,
+            JSON.stringify(toPublicPortalSummary(dash, 'live'))
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memuat data dashboard.');
     } finally {

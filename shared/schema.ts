@@ -1205,3 +1205,167 @@ export interface DashboardPayload {
   }>;
   recent_audit_logs: AuditLogRecord[];
 }
+
+export interface PublicUnitSummaryMetric {
+  unit_id: string;
+  unit_code: string;
+  unit_name: string;
+  staff_count: number;
+  process_count: number;
+  sop_count: number;
+  sop_approved_count: number;
+  sop_published_count: number;
+  wi_count: number;
+  doc_count: number;
+  kpi_avg_pct: number;
+  work_open_count: number;
+}
+
+export interface PublicPortalSummary {
+  source: 'live' | 'baseline';
+  updated_at: string;
+  metrics: DashboardPayload['metrics'];
+  unit_breakdown: PublicUnitSummaryMetric[];
+  monthly_kpi_trend: DashboardPayload['monthly_kpi_trend'];
+}
+
+export const PUBLIC_SUMMARY_STORAGE_KEY = 'lazuardi_ga_public_summary_v1';
+
+export function toPublicPortalSummary(
+  payload: DashboardPayload,
+  source: 'live' | 'baseline' = 'live'
+): PublicPortalSummary {
+  return {
+    source,
+    updated_at: payload.generated_at || new Date().toISOString(),
+    metrics: { ...payload.metrics },
+    unit_breakdown: payload.unit_breakdown.map((u) => ({
+      unit_id: u.unit_id,
+      unit_code: u.unit_code,
+      unit_name: u.unit_name,
+      staff_count: u.staff_count,
+      process_count: u.process_count,
+      sop_count: u.sop_count,
+      sop_approved_count: u.sop_approved_count,
+      sop_published_count: u.sop_published_count,
+      wi_count: u.wi_count,
+      doc_count: u.doc_count,
+      kpi_avg_pct: u.kpi_avg_pct,
+      work_open_count: u.work_open_count,
+    })),
+    monthly_kpi_trend: payload.monthly_kpi_trend.map((pt) => ({ ...pt })),
+  };
+}
+
+export const BASELINE_PORTAL_SUMMARY: PublicPortalSummary = {
+  source: 'baseline',
+  updated_at: '',
+  metrics: {
+    total_units: 6,
+    total_employees: 14,
+    total_processes: 6,
+    total_active_sops: 1,
+    sop_approved_pct: 0,
+    doc_completeness_pct: 17,
+    pending_approvals: 0,
+    overdue_tasks: 0,
+    open_improvements: 0,
+    avg_kpi_pct: 0,
+    total_sops: 1,
+    sops_published: 0,
+    sops_draft: 1,
+    sops_pending_approval: 0,
+    total_work_instructions: 1,
+    total_documents: 0,
+    docs_due_review: 0,
+    docs_overdue_review: 0,
+  },
+  unit_breakdown: [
+    {
+      unit_id: 'UNT-0001',
+      unit_code: 'SEC',
+      unit_name: 'Security',
+      staff_count: 2,
+      process_count: 1,
+      sop_count: 1,
+      sop_approved_count: 0,
+      sop_published_count: 0,
+      wi_count: 1,
+      doc_count: 0,
+      kpi_avg_pct: 0,
+      work_open_count: 0,
+    },
+    {
+      unit_id: 'UNT-0002',
+      unit_code: 'RES',
+      unit_name: 'Resources',
+      staff_count: 3,
+      process_count: 1,
+      sop_count: 0,
+      sop_approved_count: 0,
+      sop_published_count: 0,
+      wi_count: 0,
+      doc_count: 0,
+      kpi_avg_pct: 0,
+      work_open_count: 0,
+    },
+    {
+      unit_id: 'UNT-0003',
+      unit_code: 'DRV',
+      unit_name: 'Driver & Transportation',
+      staff_count: 2,
+      process_count: 1,
+      sop_count: 0,
+      sop_approved_count: 0,
+      sop_published_count: 0,
+      wi_count: 0,
+      doc_count: 0,
+      kpi_avg_pct: 0,
+      work_open_count: 0,
+    },
+    {
+      unit_id: 'UNT-0004',
+      unit_code: 'IT',
+      unit_name: 'Information Technology',
+      staff_count: 3,
+      process_count: 1,
+      sop_count: 0,
+      sop_approved_count: 0,
+      sop_published_count: 0,
+      wi_count: 0,
+      doc_count: 0,
+      kpi_avg_pct: 0,
+      work_open_count: 0,
+    },
+    {
+      unit_id: 'UNT-0005',
+      unit_code: 'KLM',
+      unit_name: 'Kantin & Lazmart',
+      staff_count: 2,
+      process_count: 1,
+      sop_count: 0,
+      sop_approved_count: 0,
+      sop_published_count: 0,
+      wi_count: 0,
+      doc_count: 0,
+      kpi_avg_pct: 0,
+      work_open_count: 0,
+    },
+    {
+      unit_id: 'UNT-0006',
+      unit_code: 'AJS',
+      unit_name: 'Antar Jemput Sekolah',
+      staff_count: 2,
+      process_count: 1,
+      sop_count: 0,
+      sop_approved_count: 0,
+      sop_published_count: 0,
+      wi_count: 0,
+      doc_count: 0,
+      kpi_avg_pct: 0,
+      work_open_count: 0,
+    },
+  ],
+  monthly_kpi_trend: [],
+};
+

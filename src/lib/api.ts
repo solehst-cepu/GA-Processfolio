@@ -12,6 +12,7 @@ import type {
   ProcessFlowchartRecord,
   ProcessStakeholderRecord,
   ProcessStepRecord,
+  PublicPortalSummary,
   RoleRecord,
   SessionInfo,
   SopDocumentRecord,
@@ -134,6 +135,16 @@ async function fetchAuthenticatedBlob(path: string, allowAuthRetry = true): Prom
 }
 
 export const api = {
+  getPublicDashboardSummary: async (): Promise<PublicPortalSummary | null> => {
+    try {
+      const res = await fetch('/api/public/dashboard-summary');
+      if (!res.ok) return null;
+      return (await res.json()) as PublicPortalSummary;
+    } catch {
+      return null;
+    }
+  },
+
   getSession: () => apiRequest<SessionInfo>('/api/auth/session'),
 
   initializeDatabase: (spreadsheetId?: string) =>
