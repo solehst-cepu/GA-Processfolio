@@ -70,6 +70,37 @@ export function isEmailPermitted(email: string): boolean {
   return domain === runtimeConfig.allowedDomain;
 }
 
+export class GoogleTokenExpiredError extends Error {
+  status = 401;
+  code = 'GOOGLE_TOKEN_EXPIRED';
+
+  constructor(message = 'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.') {
+    super(message);
+    this.name = 'GoogleTokenExpiredError';
+  }
+}
+
+export function evictVerifiedToken(accessToken: string): void {
+  const tokenHash = crypto.createHash('sha256').update(accessToken).digest('hex');
+  tokenCache.delete(tokenHash);
+}
+
+export function isGoogleAuthError(err: unknown): boolean {
+  if (err instanceof GoogleTokenExpiredError) return true;
+  if (typeof err === 'object' && err !== null) {
+    const maybeStatus = (err as { status?: unknown }).status;
+    const maybeCode = (err as { code?: unknown }).code;
+    if (maybeStatus === 401 || maybeCode === 'GOOGLE_TOKEN_EXPIRED') return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    msg.includes('Google API error (401)') ||
+    msg.includes('Token Google tidak valid atau kedaluwarsa (401)') ||
+    msg.includes('Invalid Credentials') ||
+    msg.includes('UNAUTHENTICATED')
+  );
+}
+
 export async function verifyGoogleAccessToken(accessToken: string): Promise<VerifiedGoogleIdentity> {
   const tokenHash = crypto.createHash('sha256').update(accessToken).digest('hex');
   const cached = tokenCache.get(tokenHash);
@@ -82,8 +113,14 @@ export async function verifyGoogleAccessToken(accessToken: string): Promise<Veri
   });
 
   if (!res.ok) {
+    tokenCache.delete(tokenHash);
+    if (res.status === 401) {
+      throw new GoogleTokenExpiredError(
+        'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.'
+      );
+    }
     const errText = await res.text().catch(() => '');
-    throw new Error(`Token Google tidak valid atau kedaluwarsa (${res.status}): ${errText}`);
+    throw new Error(`Verifikasi token Google gagal (${res.status}): ${errText}`);
   }
 
   const profile = (await res.json()) as {
@@ -103,7 +140,7 @@ export async function verifyGoogleAccessToken(accessToken: string): Promise<Veri
     picture: profile.picture,
     emailVerified: true,
     tokenHash,
-    expiresAt: Date.now() + 60_000,
+    expiresAt: Date.now() + 30_000,
   };
 
   tokenCache.set(tokenHash, identity);

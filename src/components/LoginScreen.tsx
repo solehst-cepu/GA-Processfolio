@@ -63,7 +63,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
               <div className="rounded-xl border border-slate-200 bg-white p-4">
                 <FileSpreadsheet className="h-5 w-5 text-[#14532D]" />
-                <h2 className="mt-3 text-sm font-semibold text-slate-900">17 Worksheet Terstruktur</h2>
+                <h2 className="mt-3 text-sm font-semibold text-slate-900">20 Worksheet Terstruktur</h2>
                 <p className="mt-1 text-xs leading-relaxed text-slate-600">
                   Database utama tersimpan langsung di Google Sheets sekolah dengan jejak audit.
                 </p>
@@ -161,7 +161,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-6 py-4 text-xs text-slate-500">
-          <span>Lazuardi GA Processfolio · Phase 1 Foundation</span>
+          <span>Lazuardi GA Processfolio · Integrated GA Management</span>
           <span>Google Sheets & Google Drive Workspace</span>
         </div>
       </footer>

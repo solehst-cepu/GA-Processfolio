@@ -22,6 +22,7 @@ import {
   getRuntimeConfig,
   hasRolePrivilege,
   isEmailPermitted,
+  isGoogleAuthError,
   isValidSpreadsheetId,
   setActiveSpreadsheet,
   updateDomainPolicy,
@@ -75,11 +76,26 @@ function resolveRequestedSpreadsheetId(req: Request): string | null {
   return getRuntimeConfig().spreadsheetId;
 }
 
+function sendRouteError(res: Response, err: unknown, fallbackMessage: string, defaultStatus = 500) {
+  if (isGoogleAuthError(err)) {
+    res.status(401).json({
+      error: 'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.',
+      code: 'GOOGLE_TOKEN_EXPIRED',
+    });
+    return;
+  }
+  const msg = err instanceof Error ? err.message : fallbackMessage;
+  res.status(defaultStatus).json({ error: msg || fallbackMessage });
+}
+
 async function requireGoogleAuth(req: Request, res: Response, next: NextFunction) {
   try {
     const token = extractBearerToken(req);
     if (!token) {
-      res.status(401).json({ error: 'Token otentikasi Google tidak ditemukan.' });
+      res.status(401).json({
+        error: 'Token otentikasi Google tidak ditemukan.',
+        code: 'GOOGLE_TOKEN_EXPIRED',
+      });
       return;
     }
 
@@ -87,7 +103,10 @@ async function requireGoogleAuth(req: Request, res: Response, next: NextFunction
     let spreadsheetId = resolveRequestedSpreadsheetId(req);
 
     if (!spreadsheetId) {
-      const existing = await findExistingSpreadsheet(token).catch(() => null);
+      const existing = await findExistingSpreadsheet(token).catch((err) => {
+        if (isGoogleAuthError(err)) throw err;
+        return null;
+      });
       if (existing) {
         spreadsheetId = existing.id;
         setActiveSpreadsheet(existing.id);
@@ -97,7 +116,10 @@ async function requireGoogleAuth(req: Request, res: Response, next: NextFunction
     let userRecord: UserRecord | null = null;
     if (spreadsheetId) {
       const users = await readSheetObjects<UserRecord>(token, spreadsheetId, 'USERS', false).catch(
-        () => [] as UserRecord[]
+        (err) => {
+          if (isGoogleAuthError(err)) throw err;
+          return [] as UserRecord[];
+        }
       );
       userRecord =
         users.find((u) => u.email.trim().toLowerCase() === identity.email) ?? null;
@@ -131,6 +153,13 @@ async function requireGoogleAuth(req: Request, res: Response, next: NextFunction
 
     next();
   } catch (err) {
+    if (isGoogleAuthError(err)) {
+      res.status(401).json({
+        error: 'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.',
+        code: 'GOOGLE_TOKEN_EXPIRED',
+      });
+      return;
+    }
     const msg = err instanceof Error ? err.message : 'Verifikasi otentikasi gagal.';
     res.status(401).json({ error: msg });
   }
@@ -148,9 +177,17 @@ async function requireRegisteredUser(req: Request, res: Response, next: NextFunc
     });
     return;
   }
-  await ensurePhase2Migration(ctx.accessToken, ctx.spreadsheetId, ctx.identity.email).catch(
-    () => undefined
-  );
+  try {
+    await ensurePhase2Migration(ctx.accessToken, ctx.spreadsheetId, ctx.identity.email);
+  } catch (err) {
+    if (isGoogleAuthError(err)) {
+      res.status(401).json({
+        error: 'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.',
+        code: 'GOOGLE_TOKEN_EXPIRED',
+      });
+      return;
+    }
+  }
   next();
 }
 
@@ -191,9 +228,18 @@ export function createApiRouter(): Router {
       }
 
       const [units, positions, meta] = await Promise.all([
-        readSheetObjects<UnitRecord>(ctx.accessToken, ctx.spreadsheetId, 'UNITS', true).catch(() => []),
-        readSheetObjects<PositionRecord>(ctx.accessToken, ctx.spreadsheetId, 'POSITIONS', true).catch(() => []),
-        getSpreadsheetMetadata(ctx.accessToken, ctx.spreadsheetId).catch(() => null),
+        readSheetObjects<UnitRecord>(ctx.accessToken, ctx.spreadsheetId, 'UNITS', true).catch((err) => {
+          if (isGoogleAuthError(err)) throw err;
+          return [];
+        }),
+        readSheetObjects<PositionRecord>(ctx.accessToken, ctx.spreadsheetId, 'POSITIONS', true).catch((err) => {
+          if (isGoogleAuthError(err)) throw err;
+          return [];
+        }),
+        getSpreadsheetMetadata(ctx.accessToken, ctx.spreadsheetId).catch((err) => {
+          if (isGoogleAuthError(err)) throw err;
+          return null;
+        }),
       ]);
 
       const unit = ctx.userRecord
@@ -228,7 +274,7 @@ export function createApiRouter(): Router {
       };
       res.json(payload);
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat sesi.' });
+      sendRouteError(res, err, 'Gagal memuat sesi.');
     }
   });
 
@@ -268,7 +314,7 @@ export function createApiRouter(): Router {
       setActiveSpreadsheet(result.spreadsheetId, result.driveRootFolderId);
       res.json(result);
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menginisialisasi database.' });
+      sendRouteError(res, err, 'Gagal menginisialisasi database.');
     }
   });
 
@@ -301,9 +347,7 @@ export function createApiRouter(): Router {
         sheetCount: meta.sheets.length,
       });
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Gagal terhubung ke Spreadsheet ID tersebut.',
-      });
+      sendRouteError(res, err, 'Gagal terhubung ke Spreadsheet ID tersebut.', 400);
     }
   });
 
@@ -338,7 +382,7 @@ export function createApiRouter(): Router {
         allowlistEmails: getRuntimeConfig().adminAllowlist,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui kebijakan.' });
+      sendRouteError(res, err, 'Gagal memperbarui kebijakan.');
     }
   });
 
@@ -541,7 +585,7 @@ export function createApiRouter(): Router {
 
       res.json(payload);
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat dashboard.' });
+      sendRouteError(res, err, 'Gagal memuat dashboard.');
     }
   });
 
@@ -552,7 +596,7 @@ export function createApiRouter(): Router {
       const roles = await readSheetObjects<RoleRecord>(ctx.accessToken, ctx.spreadsheetId!, 'ROLES', true);
       res.json({ roles });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat data peran.' });
+      sendRouteError(res, err, 'Gagal memuat data peran.');
     }
   });
 
@@ -571,7 +615,7 @@ export function createApiRouter(): Router {
 
       res.json({ users: filtered });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat pengguna.' });
+      sendRouteError(res, err, 'Gagal memuat pengguna.');
     }
   });
 
@@ -664,7 +708,7 @@ export function createApiRouter(): Router {
 
       res.status(201).json({ user: newUser });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menambah pengguna.' });
+      sendRouteError(res, err, 'Gagal menambah pengguna.');
     }
   });
 
@@ -745,7 +789,7 @@ export function createApiRouter(): Router {
 
       res.json({ user: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui pengguna.' });
+      sendRouteError(res, err, 'Gagal memperbarui pengguna.');
     }
   });
 
@@ -758,7 +802,7 @@ export function createApiRouter(): Router {
       const units = isCrossUnit ? allUnits : allUnits.filter((u) => u.unit_id === ctx.unitId);
       res.json({ units });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat unit.' });
+      sendRouteError(res, err, 'Gagal memuat unit.');
     }
   });
 
@@ -852,7 +896,7 @@ export function createApiRouter(): Router {
 
       res.status(201).json({ unit: newUnit });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menambah unit.' });
+      sendRouteError(res, err, 'Gagal menambah unit.');
     }
   });
 
@@ -905,7 +949,7 @@ export function createApiRouter(): Router {
 
       res.json({ unit: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui unit.' });
+      sendRouteError(res, err, 'Gagal memperbarui unit.');
     }
   });
 
@@ -925,7 +969,7 @@ export function createApiRouter(): Router {
         : allPositions.filter((p) => p.unit_id === ctx.unitId);
       res.json({ positions });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat jabatan.' });
+      sendRouteError(res, err, 'Gagal memuat jabatan.');
     }
   });
 
@@ -995,7 +1039,7 @@ export function createApiRouter(): Router {
 
       res.status(201).json({ position: newPos });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menambah jabatan.' });
+      sendRouteError(res, err, 'Gagal menambah jabatan.');
     }
   });
 
@@ -1065,7 +1109,7 @@ export function createApiRouter(): Router {
 
       res.json({ position: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui jabatan.' });
+      sendRouteError(res, err, 'Gagal memperbarui jabatan.');
     }
   });
 
@@ -1084,7 +1128,7 @@ export function createApiRouter(): Router {
       await ensurePhase2Migration(ctx.accessToken, ctx.spreadsheetId!, ctx.identity.email);
       res.json({ ok: true, message: 'Skema Phase 2 telah disinkronkan pada Google Sheets.' });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal migrasi Phase 2.' });
+      sendRouteError(res, err, 'Gagal migrasi Phase 2.');
     }
   });
 
@@ -1128,7 +1172,7 @@ export function createApiRouter(): Router {
           : businessProcesses.filter((b) => b.unit_id === ctx.unitId),
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat struktur organisasi.' });
+      sendRouteError(res, err, 'Gagal memuat struktur organisasi.');
     }
   });
 
@@ -1145,7 +1189,7 @@ export function createApiRouter(): Router {
       const assignments = isCrossUnit ? all : all.filter((a) => a.unit_id === ctx.unitId);
       res.json({ assignments });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat penempatan pegawai.' });
+      sendRouteError(res, err, 'Gagal memuat penempatan pegawai.');
     }
   });
 
@@ -1264,7 +1308,7 @@ export function createApiRouter(): Router {
 
       res.status(201).json({ assignment: newAssignment });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menetapkan penempatan.' });
+      sendRouteError(res, err, 'Gagal menetapkan penempatan.');
     }
   });
 
@@ -1322,7 +1366,7 @@ export function createApiRouter(): Router {
 
       res.json({ assignment: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui penempatan.' });
+      sendRouteError(res, err, 'Gagal memperbarui penempatan.');
     }
   });
 
@@ -1344,7 +1388,7 @@ export function createApiRouter(): Router {
       });
       res.json({ jobDescriptions: filtered });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat Job Description.' });
+      sendRouteError(res, err, 'Gagal memuat Job Description.');
     }
   });
 
@@ -1387,7 +1431,7 @@ export function createApiRouter(): Router {
         businessProcesses: relatedBps,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat detail Job Description.' });
+      sendRouteError(res, err, 'Gagal memuat detail Job Description.');
     }
   });
 
@@ -1475,7 +1519,7 @@ export function createApiRouter(): Router {
 
       res.status(201).json({ jobDescription: record });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal membuat Job Description.' });
+      sendRouteError(res, err, 'Gagal membuat Job Description.');
     }
   });
 
@@ -1583,7 +1627,7 @@ export function createApiRouter(): Router {
 
       res.json({ jobDescription: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui Job Description.' });
+      sendRouteError(res, err, 'Gagal memperbarui Job Description.');
     }
   });
 
@@ -1638,7 +1682,7 @@ export function createApiRouter(): Router {
 
       res.json({ jobDescription: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal mengajukan Job Description.' });
+      sendRouteError(res, err, 'Gagal mengajukan Job Description.');
     }
   });
 
@@ -1691,7 +1735,7 @@ export function createApiRouter(): Router {
 
       res.json({ jobDescription: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyetujui Job Description.' });
+      sendRouteError(res, err, 'Gagal menyetujui Job Description.');
     }
   });
 
@@ -1712,7 +1756,7 @@ export function createApiRouter(): Router {
       });
       res.json({ businessProcesses: filtered });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat Business Process.' });
+      sendRouteError(res, err, 'Gagal memuat Business Process.');
     }
   });
 
@@ -1775,7 +1819,7 @@ export function createApiRouter(): Router {
         kpis,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat detail Business Process.' });
+      sendRouteError(res, err, 'Gagal memuat detail Business Process.');
     }
   });
 
@@ -1917,7 +1961,7 @@ export function createApiRouter(): Router {
 
       res.status(201).json({ businessProcess: record });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal membuat Business Process.' });
+      sendRouteError(res, err, 'Gagal membuat Business Process.');
     }
   });
 
@@ -2022,7 +2066,7 @@ export function createApiRouter(): Router {
 
       res.json({ businessProcess: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memperbarui Business Process.' });
+      sendRouteError(res, err, 'Gagal memperbarui Business Process.');
     }
   });
 
@@ -2077,7 +2121,7 @@ export function createApiRouter(): Router {
 
       res.json({ businessProcess: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal mengajukan Business Process.' });
+      sendRouteError(res, err, 'Gagal mengajukan Business Process.');
     }
   });
 
@@ -2131,7 +2175,7 @@ export function createApiRouter(): Router {
 
       res.json({ businessProcess: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyetujui Business Process.' });
+      sendRouteError(res, err, 'Gagal menyetujui Business Process.');
     }
   });
 
@@ -2182,7 +2226,7 @@ export function createApiRouter(): Router {
 
       res.json({ businessProcess: updated });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal mengarsipkan Business Process.' });
+      sendRouteError(res, err, 'Gagal mengarsipkan Business Process.');
     }
   });
 
@@ -2210,7 +2254,7 @@ export function createApiRouter(): Router {
         .sort((a, b) => (parseInt(a.step_order, 10) || 0) - (parseInt(b.step_order, 10) || 0));
       res.json({ steps });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat langkah proses.' });
+      sendRouteError(res, err, 'Gagal memuat langkah proses.');
     }
   });
 
@@ -2291,7 +2335,7 @@ export function createApiRouter(): Router {
 
       res.json({ steps: normalizedSteps });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan langkah proses.' });
+      sendRouteError(res, err, 'Gagal menyimpan langkah proses.');
     }
   });
 
@@ -2358,7 +2402,7 @@ export function createApiRouter(): Router {
 
       res.json({ stakeholders: rows });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan stakeholder proses.' });
+      sendRouteError(res, err, 'Gagal menyimpan stakeholder proses.');
     }
   });
 
@@ -2393,7 +2437,7 @@ export function createApiRouter(): Router {
 
       res.json({ flowchart, process: bp, steps });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat Process Flowchart.' });
+      sendRouteError(res, err, 'Gagal memuat Process Flowchart.');
     }
   });
 
@@ -2482,7 +2526,7 @@ export function createApiRouter(): Router {
 
       res.json({ flowchart: saved });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal menyimpan Process Flowchart.' });
+      sendRouteError(res, err, 'Gagal menyimpan Process Flowchart.');
     }
   });
 
@@ -2520,7 +2564,7 @@ export function createApiRouter(): Router {
         totalPages: Math.max(1, Math.ceil(filtered.length / limit)),
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal memuat log audit.' });
+      sendRouteError(res, err, 'Gagal memuat log audit.');
     }
   });
 

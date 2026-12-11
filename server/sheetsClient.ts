@@ -16,7 +16,9 @@ import {
   type UserRecord,
 } from '../shared/schema.ts';
 import {
+  evictVerifiedToken,
   getMasterCache,
+  GoogleTokenExpiredError,
   invalidateSpreadsheetCache,
   sanitizeCellValue,
   setMasterCache,
@@ -37,6 +39,12 @@ async function googleFetch<T>(url: string, accessToken: string, init?: RequestIn
   });
 
   if (!res.ok) {
+    if (res.status === 401) {
+      evictVerifiedToken(accessToken);
+      throw new GoogleTokenExpiredError(
+        'Sesi Google Workspace telah kedaluwarsa. Silakan perbarui sesi login.'
+      );
+    }
     const text = await res.text().catch(() => '');
     throw new Error(`Google API error (${res.status}): ${text}`);
   }

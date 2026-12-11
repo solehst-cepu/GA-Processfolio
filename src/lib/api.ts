@@ -16,6 +16,7 @@ import type {
 import { getAccessToken } from './auth';
 
 let activeSpreadsheetIdMemory: string | null = null;
+let tokenExpiredHandler: (() => Promise<string | null>) | null = null;
 
 export function setClientSpreadsheetId(id: string | null) {
   activeSpreadsheetIdMemory = id;
@@ -25,9 +26,19 @@ export function getClientSpreadsheetId(): string | null {
   return activeSpreadsheetIdMemory;
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+export function setTokenExpiredHandler(handler: (() => Promise<string | null>) | null) {
+  tokenExpiredHandler = handler;
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit, allowAuthRetry = true): Promise<T> {
   const token = getAccessToken();
   if (!token) {
+    if (allowAuthRetry && tokenExpiredHandler) {
+      const renewed = await tokenExpiredHandler();
+      if (renewed) {
+        return apiRequest<T>(path, init, false);
+      }
+    }
     throw new Error('Sesi Google Workspace tidak aktif. Silakan masuk kembali.');
   }
 
@@ -42,12 +53,39 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const res = await fetch(path, { ...init, headers });
-  const json = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const rawText = await res.text();
+  let parsed: (T & { error?: string; code?: string }) | null = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText) as T & { error?: string; code?: string };
+    } catch {
+      parsed = null;
+    }
+  }
+
+  const isAuthExpired =
+    res.status === 401 ||
+    parsed?.code === 'GOOGLE_TOKEN_EXPIRED' ||
+    Boolean(parsed?.error && parsed.error.includes('Invalid Credentials'));
+
+  if (isAuthExpired && allowAuthRetry && tokenExpiredHandler) {
+    const freshToken = await tokenExpiredHandler();
+    if (freshToken) {
+      return apiRequest<T>(path, init, false);
+    }
+  }
 
   if (!res.ok) {
-    throw new Error(json.error || `Permintaan gagal (${res.status}).`);
+    throw new Error(
+      parsed?.error || `Permintaan gagal (${res.status}). Pastikan backend /api aktif.`
+    );
   }
-  return json;
+  if (!parsed) {
+    throw new Error(
+      `Respons server untuk ${path} tidak berbentuk JSON yang valid. Periksa konfigurasi route /api.`
+    );
+  }
+  return parsed;
 }
 
 export const api = {

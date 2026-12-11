@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Database,
   FileCode2,
@@ -9,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  RefreshCw,
   Users,
   Workflow,
   X,
@@ -25,8 +27,16 @@ import { LoginScreen } from './components/LoginScreen';
 import { OrganizationView } from './components/OrganizationView';
 import { ProcessFlowchartView } from './components/ProcessFlowchartView';
 import { UsersView } from './components/UsersView';
-import { api, setClientSpreadsheetId } from './lib/api';
-import { getAccessToken, googleSignIn, initAuth, logout } from './lib/auth';
+import { api, setClientSpreadsheetId, setTokenExpiredHandler } from './lib/api';
+import {
+  clearAccessToken,
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  isTokenNearExpiry,
+  logout,
+  refreshGoogleToken,
+} from './lib/auth';
 
 type NavTab =
   | 'dashboard'
@@ -88,6 +98,13 @@ export default function App() {
   const [focusedFlowchartProcessId, setFocusedFlowchartProcessId] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [tokenNearExpiry, setTokenNearExpiry] = useState(false);
+  const [sessionRenewalOpen, setSessionRenewalOpen] = useState(false);
+  const [renewingSession, setRenewingSession] = useState(false);
+  const [sessionRenewalError, setSessionRenewalError] = useState<string | null>(null);
+
+  const renewalPromiseRef = useRef<Promise<string | null> | null>(null);
+  const renewalResolverRef = useRef<((token: string | null) => void) | null>(null);
 
   const navigatePublic = useCallback((view: 'landing' | 'login') => {
     setPublicView(view);
@@ -124,6 +141,7 @@ export default function App() {
       setSession(s);
       setNeedsAuth(false);
       setAuthError(null);
+      setTokenNearExpiry(isTokenNearExpiry());
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Gagal memverifikasi akun.';
       setAuthError(msg);
@@ -131,6 +149,53 @@ export default function App() {
       setNeedsAuth(true);
     }
   }, []);
+
+  useEffect(() => {
+    setTokenExpiredHandler(async () => {
+      if (renewalPromiseRef.current) {
+        return renewalPromiseRef.current;
+      }
+
+      const promise = (async (): Promise<string | null> => {
+        clearAccessToken();
+        try {
+          const fresh = await refreshGoogleToken();
+          setTokenNearExpiry(false);
+          setSessionRenewalOpen(false);
+          setSessionRenewalError(null);
+          return fresh;
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Token Google Workspace telah kedaluwarsa. Klik tombol di bawah untuk memperpanjang sesi.';
+          setSessionRenewalError(msg);
+          setSessionRenewalOpen(true);
+
+          return new Promise<string | null>((resolve) => {
+            renewalResolverRef.current = resolve;
+          });
+        } finally {
+          renewalPromiseRef.current = null;
+        }
+      })();
+
+      renewalPromiseRef.current = promise;
+      return promise;
+    });
+
+    return () => {
+      setTokenExpiredHandler(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (needsAuth || !session) return;
+    const timer = window.setInterval(() => {
+      setTokenNearExpiry(isTokenNearExpiry());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [needsAuth, session]);
 
   useEffect(() => {
     const unsub = initAuth(
@@ -163,12 +228,41 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    if (renewalResolverRef.current) {
+      renewalResolverRef.current(null);
+      renewalResolverRef.current = null;
+    }
+    setSessionRenewalOpen(false);
+    setSessionRenewalError(null);
+    setTokenNearExpiry(false);
     setClientSpreadsheetId(null);
     await logout();
     setSession(null);
     setNeedsAuth(true);
     setActiveTab('dashboard');
     navigatePublic('landing');
+  };
+
+  const handleManualSessionRenewal = async () => {
+    setRenewingSession(true);
+    setSessionRenewalError(null);
+    try {
+      const freshToken = await refreshGoogleToken();
+      setTokenNearExpiry(false);
+      setSessionRenewalOpen(false);
+      if (renewalResolverRef.current) {
+        const resolve = renewalResolverRef.current;
+        renewalResolverRef.current = null;
+        resolve(freshToken);
+      }
+      showToast('Sesi Google Workspace berhasil diperpanjang.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal memperpanjang sesi Google.';
+      setSessionRenewalError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setRenewingSession(false);
+    }
   };
 
   if (!authReady) {
@@ -395,6 +489,21 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-3 shrink-0">
+              {tokenNearExpiry && (
+                <button
+                  type="button"
+                  onClick={() => void handleManualSessionRenewal()}
+                  disabled={renewingSession}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
+                  title="Token Google Workspace berlaku 1 jam. Klik untuk memperpanjang tanpa keluar dari halaman."
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${renewingSession ? 'animate-spin' : ''}`} />
+                  <span className="hidden md:inline">
+                    {renewingSession ? 'Memperbarui...' : 'Perpanjang Sesi Google'}
+                  </span>
+                  <span className="md:hidden">Perpanjang</span>
+                </button>
+              )}
               <div className="hidden text-right sm:block">
                 <p className="text-xs font-semibold text-slate-900">{session.user.full_name}</p>
                 <p className="text-[11px] text-slate-500">
@@ -480,6 +589,58 @@ export default function App() {
           {activeTab === 'deliverables' && <DeliverablesView />}
         </main>
       </div>
+
+      {sessionRenewalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="session-renewal-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 id="session-renewal-title" className="text-base font-bold text-slate-900">
+                  Sesi Google Workspace Berakhir
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  Token akses Google berlaku selama 1 jam demi keamanan akun. Perpanjang sesi untuk
+                  melanjutkan aktivitas Anda tanpa kehilangan data yang sedang dikerjakan.
+                </p>
+              </div>
+            </div>
+
+            {sessionRenewalError && (
+              <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 whitespace-pre-line">
+                {sessionRenewalError}
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                disabled={renewingSession}
+                className="rounded-lg border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                Keluar Akun
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleManualSessionRenewal()}
+                disabled={renewingSession}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${renewingSession ? 'animate-spin' : ''}`} />
+                <span>{renewingSession ? 'Memperpanjang Sesi...' : 'Perpanjang Sesi Google'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div

@@ -76,8 +76,8 @@ export function printStructuredDocument(params: {
             </tbody>
           </table>`;
       }
-      if (sec.imageDataUrl) {
-        inner += `<div class="diagram-wrap"><img src="${sec.imageDataUrl}" alt="Process Flowchart" /></div>`;
+      if (sec.imageDataUrl && /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,/i.test(sec.imageDataUrl)) {
+        inner += `<div class="diagram-wrap"><img src="${escapeHtml(sec.imageDataUrl)}" alt="Process Flowchart" /></div>`;
       }
       return `
         <section class="doc-section">
