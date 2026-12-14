@@ -366,6 +366,73 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: createImprovementAction(caller, payload) });
       case 'getReports':
         return jsonResponse_({ ok: true, data: getReports(caller, payload) });
+      // Phase 5: KPI & Performance Management
+      case 'getKPIIndicators':
+        return jsonResponse_({ ok: true, data: getKPIIndicators(caller, payload) });
+      case 'createKPIIndicator':
+        return jsonResponse_({ ok: true, data: createKPIIndicator(caller, payload) });
+      case 'updateKPIIndicator':
+        return jsonResponse_({ ok: true, data: updateKPIIndicator(caller, payload) });
+      case 'deactivateKPIIndicator':
+        return jsonResponse_({ ok: true, data: deactivateKPIIndicator(caller, payload) });
+      case 'getKPITemplates':
+        return jsonResponse_({ ok: true, data: getKPITemplates(caller, payload) });
+      case 'createKPITemplate':
+        return jsonResponse_({ ok: true, data: createKPITemplate(caller, payload) });
+      case 'getKPIAssignments':
+        return jsonResponse_({ ok: true, data: getKPIAssignments(caller, payload) });
+      case 'createKPIAssignment':
+        return jsonResponse_({ ok: true, data: createKPIAssignment(caller, payload) });
+      case 'updateKPIAssignment':
+        return jsonResponse_({ ok: true, data: updateKPIAssignment(caller, payload) });
+      case 'approveKPIAssignment':
+        return jsonResponse_({ ok: true, data: approveKPIAssignment(caller, payload) });
+      case 'reviseKPIAssignment':
+        return jsonResponse_({ ok: true, data: reviseKPIAssignment(caller, payload) });
+      case 'getUnitKPI':
+        return jsonResponse_({ ok: true, data: getUnitKPI(caller, payload) });
+      case 'getIndividualKPI':
+        return jsonResponse_({ ok: true, data: getIndividualKPI(caller, payload) });
+      case 'getKPIRealizations':
+        return jsonResponse_({ ok: true, data: getKPIRealizations(caller, payload) });
+      case 'submitKPIRealization':
+        return jsonResponse_({ ok: true, data: submitKPIRealization(caller, payload) });
+      case 'updateKPIRealization':
+        return jsonResponse_({ ok: true, data: updateKPIRealization(caller, payload) });
+      case 'verifyKPIRealization':
+        return jsonResponse_({ ok: true, data: verifyKPIRealization(caller, payload) });
+      case 'getKPIRealizationHistory':
+        return jsonResponse_({ ok: true, data: getKPIRealizationHistory(caller, payload) });
+      case 'calculateKPIAchievement':
+        return jsonResponse_({ ok: true, data: calculateKPIAchievement(caller, payload) });
+      case 'calculatePerformanceScore':
+        return jsonResponse_({ ok: true, data: calculatePerformanceScore(caller, payload) });
+      case 'getUnitPerformanceDashboard':
+        return jsonResponse_({ ok: true, data: getUnitPerformanceDashboard(caller, payload) });
+      case 'getIndividualPerformanceDashboard':
+        return jsonResponse_({ ok: true, data: getIndividualPerformanceDashboard(caller, payload) });
+      case 'getPerformanceSummary':
+        return jsonResponse_({ ok: true, data: getPerformanceSummary(caller, payload) });
+      case 'getPerformanceComparison':
+        return jsonResponse_({ ok: true, data: getPerformanceComparison(caller, payload) });
+      case 'getPerformanceTrends':
+        return jsonResponse_({ ok: true, data: getPerformanceTrends(caller, payload) });
+      case 'submitPerformanceReview':
+        return jsonResponse_({ ok: true, data: submitPerformanceReview(caller, payload) });
+      case 'reviewPerformance':
+        return jsonResponse_({ ok: true, data: reviewPerformance(caller, payload) });
+      case 'requestPerformanceRevision':
+        return jsonResponse_({ ok: true, data: requestPerformanceRevision(caller, payload) });
+      case 'finalizePerformanceReview':
+        return jsonResponse_({ ok: true, data: finalizePerformanceReview(caller, payload) });
+      case 'getPendingPerformanceReviews':
+        return jsonResponse_({ ok: true, data: getPendingPerformanceReviews(caller, payload) });
+      case 'generateUnitKPIReport':
+        return jsonResponse_({ ok: true, data: generateUnitKPIReport(caller, payload) });
+      case 'generateIndividualKPIReport':
+        return jsonResponse_({ ok: true, data: generateIndividualKPIReport(caller, payload) });
+      case 'generatePerformanceReport':
+        return jsonResponse_({ ok: true, data: generatePerformanceReport(caller, payload) });
       default:
         return jsonResponse_({ ok: false, error: 'Action tidak dikenal: ' + action });
     }
@@ -1724,3 +1791,506 @@ function getReports(caller) {
     workLogs: getWorkLogs(caller),
   };
 }
+
+// ============================================================================
+// PHASE 5 — KPI & PERFORMANCE MANAGEMENT FUNCTIONS
+// ============================================================================
+
+function computeKpiAchievement_(params) {
+  var mType = String(params.measurementType || 'Percentage');
+  var direction = String(params.direction || 'Higher is Better');
+  var target = parseFloat(params.targetRaw);
+  var actualStr = String(params.actualRaw || '').trim();
+  var maxCap = parseFloat(params.maxCapPct || 100);
+  if (isNaN(maxCap) || maxCap <= 0) maxCap = 100;
+
+  if (params.explicitNa || actualStr === '' || actualStr.toUpperCase() === 'N/A') {
+    return { is_na: true, achievement_percentage: 'N/A', kpi_score: 'N/A' };
+  }
+
+  if (mType === 'Boolean') {
+    var lower = actualStr.toLowerCase();
+    var ok = lower === 'sesuai' || lower === 'ya' || lower === 'true' || lower === '1' || lower === '100';
+    var sc = ok ? 100 : 0;
+    return { is_na: false, achievement_percentage: String(sc), kpi_score: String(sc) };
+  }
+
+  var actual = parseFloat(actualStr);
+  if (isNaN(target) || target <= 0 || isNaN(actual)) {
+    return { is_na: true, achievement_percentage: 'N/A', kpi_score: 'N/A' };
+  }
+
+  var ach = 0;
+  if (direction === 'Lower is Better') {
+    if (actual === 0) {
+      if (params.zeroActualPolicy === 'allow_100') {
+        ach = 100;
+      } else {
+        return { is_na: true, achievement_percentage: 'N/A', kpi_score: 'N/A' };
+      }
+    } else {
+      ach = (target / actual) * 100;
+    }
+  } else {
+    ach = (actual / target) * 100;
+  }
+
+  var achRounded = Math.round(ach * 100) / 100;
+  var scoreCapped = Math.round(Math.max(0, Math.min(ach, maxCap)) * 100) / 100;
+  return { is_na: false, achievement_percentage: String(achRounded), kpi_score: String(scoreCapped) };
+}
+
+function getKPIIndicators(caller, payload) {
+  var rows = readSheetAsObjects_('KPI_INDICATORS', false);
+  if (payload && payload.unit_id) {
+    rows = rows.filter(function (r) { return r.unit_id === payload.unit_id; });
+  }
+  return rows;
+}
+
+function createKPIIndicator(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER') {
+    throw new Error('Hanya Super Admin atau GA Manager yang berwenang membuat KPI Master.');
+  }
+  var existing = readSheetAsObjects_('KPI_INDICATORS', false);
+  var code = String(payload.kpi_code || '').trim().toUpperCase();
+  var name = String(payload.indicator_name || payload.kpi_name || '').trim();
+  if (!code || !name) throw new Error('Kode KPI dan Nama KPI wajib diisi.');
+  var dup = existing.filter(function (i) {
+    return String(i.kpi_code || '').toUpperCase() === code || String(i.indicator_name || '').toLowerCase() === name.toLowerCase();
+  });
+  if (dup.length > 0) throw new Error('Kode atau Nama KPI Master sudah terdaftar.');
+
+  var now = new Date().toISOString();
+  var kpiId = 'KPI-' + String(existing.length + 1).padStart(4, '0') + '-' + String(Date.now()).slice(-4);
+  var rec = Object.assign({}, payload, {
+    kpi_id: kpiId,
+    kpi_code: code,
+    indicator_name: name,
+    status: payload.status || 'Aktif',
+    created_at: now,
+    created_by: caller.email,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+  appendObject_('KPI_INDICATORS', rec);
+  writeAudit_(caller, 'CREATE_KPI_INDICATOR', 'KPI_INDICATOR', kpiId, rec.unit_id, 'Buat KPI Master ' + code);
+  return rec;
+}
+
+function updateKPIIndicator(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER') {
+    throw new Error('Hanya Super Admin atau GA Manager yang dapat mengubah KPI Master.');
+  }
+  var now = new Date().toISOString();
+  var patch = Object.assign({}, payload, { updated_at: now, updated_by: caller.email });
+  var updated = updateObjectById_('KPI_INDICATORS', 'kpi_id', payload.kpi_id, patch);
+  writeAudit_(caller, 'UPDATE_KPI_INDICATOR', 'KPI_INDICATOR', payload.kpi_id, updated.unit_id, 'Perbarui KPI Master ' + payload.kpi_id);
+  return updated;
+}
+
+function deactivateKPIIndicator(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER') {
+    throw new Error('Hanya Super Admin atau GA Manager yang dapat menonaktifkan KPI.');
+  }
+  var nextStatus = payload.status === 'Aktif' ? 'Aktif' : 'Nonaktif';
+  var updated = updateObjectById_('KPI_INDICATORS', 'kpi_id', payload.kpi_id, {
+    status: nextStatus,
+    updated_at: new Date().toISOString(),
+    updated_by: caller.email,
+  });
+  writeAudit_(caller, 'DEACTIVATE_KPI_INDICATOR', 'KPI_INDICATOR', payload.kpi_id, updated.unit_id, 'Status KPI ' + payload.kpi_id + ': ' + nextStatus);
+  return updated;
+}
+
+function getKPITemplates(caller, payload) {
+  var rows = readSheetAsObjects_('KPI_TEMPLATES', false);
+  if (payload && payload.unit_id) {
+    rows = rows.filter(function (t) { return t.unit_id === payload.unit_id; });
+  }
+  return rows;
+}
+
+function createKPITemplate(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER') {
+    throw new Error('Hanya Super Admin atau GA Manager yang dapat menambah template KPI.');
+  }
+  var now = new Date().toISOString();
+  var id = 'KPT-' + String(Date.now()).slice(-6);
+  var rec = Object.assign({}, payload, {
+    template_id: id,
+    is_active: 'true',
+    created_by: caller.email,
+    created_at: now,
+    updated_at: now,
+  });
+  appendObject_('KPI_TEMPLATES', rec);
+  return rec;
+}
+
+function getKPIAssignments(caller, payload) {
+  var rows = readSheetAsObjects_('KPI_ASSIGNMENTS', false);
+  var includeTest = payload && payload.include_test === true;
+  rows = rows.filter(function (a) {
+    if (!includeTest && a.is_test_data === 'true') return false;
+    if (caller.role === 'STAFF') return a.assignment_level === 'INDIVIDUAL' && a.user_id === caller.user.user_id;
+    if (caller.role === 'UNIT_HEAD') return a.unit_id === caller.unitId;
+    if (payload && payload.unit_id && a.unit_id !== payload.unit_id) return false;
+    return true;
+  });
+  if (payload && payload.assignment_level) {
+    rows = rows.filter(function (a) { return a.assignment_level === payload.assignment_level; });
+  }
+  return rows;
+}
+
+function getUnitKPI(caller, payload) {
+  return getKPIAssignments(caller, Object.assign({}, payload || {}, { assignment_level: 'UNIT' }));
+}
+
+function getIndividualKPI(caller, payload) {
+  return getKPIAssignments(caller, Object.assign({}, payload || {}, { assignment_level: 'INDIVIDUAL' }));
+}
+
+function createKPIAssignment(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Staff tidak dapat menetapkan KPI.');
+  var isMgr = caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER';
+  var unitId = isMgr ? (payload.unit_id || caller.unitId) : caller.unitId;
+  var now = new Date().toISOString();
+  var id = 'KPA-' + String(Date.now()).slice(-6);
+  var approveNow = isMgr && payload.approve_now === true;
+  var rec = Object.assign({}, payload, {
+    kpi_assignment_id: id,
+    unit_id: unitId,
+    approval_status: approveNow ? 'Approved' : 'Pending Approval',
+    approved_by: approveNow ? caller.user.user_id : '',
+    approved_at: approveNow ? now : '',
+    is_test_data: payload.is_test_data ? 'true' : 'false',
+    created_by: caller.user.user_id,
+    created_at: now,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+  appendObject_('KPI_ASSIGNMENTS', rec);
+  writeAudit_(caller, 'CREATE_KPI_ASSIGNMENT', 'KPI_ASSIGNMENT', id, unitId, 'Penetapan KPI ' + rec.kpi_id);
+  return rec;
+}
+
+function updateKPIAssignment(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Staff tidak dapat mengubah target KPI.');
+  var existing = readSheetAsObjects_('KPI_ASSIGNMENTS', false).filter(function (a) {
+    return a.kpi_assignment_id === payload.kpi_assignment_id;
+  })[0];
+  if (!existing) throw new Error('Penetapan KPI tidak ditemukan.');
+  if (existing.approval_status === 'Approved') {
+    throw new Error('Target & bobot KPI yang sudah Approved tidak dapat diubah langsung. Ajukan revisi terlebih dahulu.');
+  }
+  if (caller.role === 'UNIT_HEAD' && existing.unit_id !== caller.unitId) {
+    throw new Error('Tidak dapat mengubah KPI unit lain.');
+  }
+  var patch = Object.assign({}, payload, { updated_at: new Date().toISOString(), updated_by: caller.email });
+  return updateObjectById_('KPI_ASSIGNMENTS', 'kpi_assignment_id', existing.kpi_assignment_id, patch);
+}
+
+function approveKPIAssignment(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER') {
+    throw new Error('Hanya GA Manager atau Super Admin yang berwenang menyetujui KPI.');
+  }
+  var now = new Date().toISOString();
+  var updated = updateObjectById_('KPI_ASSIGNMENTS', 'kpi_assignment_id', payload.kpi_assignment_id, {
+    approval_status: 'Approved',
+    approved_by: caller.user.user_id,
+    approved_at: now,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+  writeAudit_(caller, 'APPROVE_KPI_ASSIGNMENT', 'KPI_ASSIGNMENT', payload.kpi_assignment_id, updated.unit_id, 'Approve KPI Assignment');
+  return updated;
+}
+
+function reviseKPIAssignment(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Akses revisi ditolak.');
+  if (!payload.revision_notes) throw new Error('Catatan revisi wajib diisi.');
+  var now = new Date().toISOString();
+  return updateObjectById_('KPI_ASSIGNMENTS', 'kpi_assignment_id', payload.kpi_assignment_id, {
+    target: payload.target,
+    weight: payload.weight,
+    approval_status: 'Revision Requested',
+    approved_by: '',
+    approved_at: '',
+    revision_notes: payload.revision_notes,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+}
+
+function getKPIRealizations(caller, payload) {
+  var rows = readSheetAsObjects_('KPI_REALIZATIONS', false);
+  var includeTest = payload && payload.include_test === true;
+  return rows.filter(function (r) {
+    if (!includeTest && r.is_test_data === 'true') return false;
+    if (caller.role === 'STAFF') return r.user_id === caller.user.user_id;
+    if (caller.role === 'UNIT_HEAD') return r.unit_id === caller.unitId;
+    if (payload && payload.unit_id && r.unit_id !== payload.unit_id) return false;
+    return true;
+  });
+}
+
+function submitKPIRealization(caller, payload) {
+  var assignments = readSheetAsObjects_('KPI_ASSIGNMENTS', false);
+  var asg = assignments.filter(function (a) { return a.kpi_assignment_id === payload.kpi_assignment_id; })[0];
+  if (!asg) throw new Error('Penetapan KPI tidak ditemukan.');
+  if (asg.approval_status !== 'Approved' && asg.is_test_data !== 'true') {
+    throw new Error('Realisasi hanya dapat dicatat pada KPI yang sudah disetujui (Approved).');
+  }
+  var indicators = readSheetAsObjects_('KPI_INDICATORS', false);
+  var ind = indicators.filter(function (i) { return i.kpi_id === asg.kpi_id; })[0] || {};
+  var calc = computeKpiAchievement_({
+    measurementType: ind.measurement_type || 'Percentage',
+    direction: asg.direction || ind.direction,
+    targetRaw: asg.target,
+    actualRaw: payload.actual_value,
+    maxCapPct: asg.max_cap_pct || ind.max_cap_pct || 100,
+    zeroActualPolicy: ind.zero_actual_policy,
+    explicitNa: payload.is_na === true,
+  });
+  var weight = parseFloat(asg.weight) || 0;
+  var wScore = calc.is_na ? 0 : Math.round((parseFloat(calc.kpi_score) * weight / 100) * 100) / 100;
+  var now = new Date().toISOString();
+  var id = 'KPR-' + String(Date.now()).slice(-6);
+  var rec = {
+    realization_id: id,
+    kpi_assignment_id: asg.kpi_assignment_id,
+    kpi_id: asg.kpi_id,
+    unit_id: asg.unit_id,
+    user_id: asg.user_id || '',
+    period: payload.period,
+    period_month: payload.period,
+    target_snapshot: asg.target,
+    actual_value: calc.is_na ? 'N/A' : String(payload.actual_value),
+    achievement_percentage: calc.achievement_percentage,
+    achievement_pct: calc.kpi_score,
+    kpi_score: calc.kpi_score,
+    weighted_score: String(wScore),
+    evidence_reference: payload.evidence_reference || '',
+    evidence_id: payload.evidence_id || '',
+    data_source: payload.data_source || ind.data_source || 'Manual Input',
+    notes: payload.notes || '',
+    submitted_by: caller.user.user_id,
+    submitted_at: payload.submit_now ? now : '',
+    verification_status: payload.submit_now ? 'Submitted' : 'Draft',
+    status: payload.submit_now ? 'Submitted' : 'Draft',
+    verified_by: '',
+    verified_at: '',
+    is_na: calc.is_na ? 'true' : 'false',
+    excluded_reason: payload.excluded_reason || '',
+    calculation_snapshot_json: JSON.stringify(calc),
+    is_test_data: asg.is_test_data === 'true' ? 'true' : 'false',
+    created_at: now,
+    created_by: caller.email,
+    updated_at: now,
+    updated_by: caller.email,
+  };
+  appendObject_('KPI_REALIZATIONS', rec);
+  writeAudit_(caller, 'SUBMIT_KPI_REALIZATION', 'KPI_REALIZATION', id, asg.unit_id, 'Catat realisasi KPI ' + asg.kpi_id);
+  return rec;
+}
+
+function updateKPIRealization(caller, payload) {
+  var existing = readSheetAsObjects_('KPI_REALIZATIONS', false).filter(function (r) {
+    return r.realization_id === payload.realization_id;
+  })[0];
+  if (!existing) throw new Error('Realisasi KPI tidak ditemukan.');
+  if (existing.verification_status !== 'Draft' && existing.verification_status !== 'Revision Required') {
+    throw new Error('Realisasi yang sudah disubmit/diverifikasi tidak dapat diedit langsung.');
+  }
+  return updateObjectById_('KPI_REALIZATIONS', 'realization_id', existing.realization_id, Object.assign({}, payload, {
+    updated_at: new Date().toISOString(),
+    updated_by: caller.email,
+  }));
+}
+
+function verifyKPIRealization(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Staff tidak berwenang memverifikasi realisasi KPI.');
+  var existing = readSheetAsObjects_('KPI_REALIZATIONS', false).filter(function (r) {
+    return r.realization_id === payload.realization_id;
+  })[0];
+  if (!existing) throw new Error('Realisasi KPI tidak ditemukan.');
+  if ((existing.submitted_by === caller.user.user_id || existing.user_id === caller.user.user_id) && caller.role !== 'SUPER_ADMIN') {
+    throw new Error('Pengirim atau pemilik KPI tidak boleh memverifikasi realisasinya sendiri.');
+  }
+  var decision = payload.decision === 'Revision Required' ? 'Revision Required' : 'Verified';
+  var now = new Date().toISOString();
+  var updated = updateObjectById_('KPI_REALIZATIONS', 'realization_id', existing.realization_id, {
+    verification_status: decision,
+    status: decision,
+    verified_by: caller.user.user_id,
+    verified_at: now,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+  writeAudit_(caller, 'VERIFY_KPI_REALIZATION', 'KPI_REALIZATION', existing.realization_id, existing.unit_id, 'Verifikasi KPI: ' + decision);
+  return updated;
+}
+
+function getKPIRealizationHistory(caller, payload) {
+  return readSheetAsObjects_('AUDIT_LOGS', false).filter(function (l) {
+    return l.entity_type === 'KPI_REALIZATION' && (!payload.realization_id || l.entity_id === payload.realization_id);
+  });
+}
+
+function calculateKPIAchievement(caller, payload) {
+  return computeKpiAchievement_(payload || {});
+}
+
+function calculatePerformanceScore(caller, payload) {
+  var assignments = getKPIAssignments(caller, payload);
+  var realizations = getKPIRealizations(caller, payload);
+  var activeWeight = 0;
+  var weightedSum = 0;
+  assignments.forEach(function (a) {
+    var rel = realizations.filter(function (r) {
+      return r.kpi_assignment_id === a.kpi_assignment_id && (!payload.period || r.period === payload.period);
+    })[0];
+    if (rel && rel.is_na === 'true') return;
+    var w = parseFloat(a.weight) || 0;
+    activeWeight += w;
+    if (rel && rel.kpi_score !== 'N/A' && !isNaN(parseFloat(rel.kpi_score))) {
+      weightedSum += parseFloat(rel.kpi_score) * w;
+    }
+  });
+  var totalScore = activeWeight > 0 ? Math.round((weightedSum / activeWeight) * 100) / 100 : 0;
+  return { total_score: totalScore, active_weight: activeWeight };
+}
+
+function getUnitPerformanceDashboard(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Staff tidak memiliki akses ke Unit Performance Dashboard.');
+  return {
+    role: caller.role,
+    assignments: getUnitKPI(caller, payload),
+    realizations: getKPIRealizations(caller, payload),
+  };
+}
+
+function getIndividualPerformanceDashboard(caller, payload) {
+  return {
+    role: caller.role,
+    assignments: getIndividualKPI(caller, payload),
+    realizations: getKPIRealizations(caller, payload),
+  };
+}
+
+function getPerformanceSummary(caller, payload) {
+  var rows = readSheetAsObjects_('PERFORMANCE_SUMMARIES', false);
+  return rows.filter(function (s) {
+    if (caller.role === 'STAFF') return s.assignment_level === 'INDIVIDUAL' && s.user_id === caller.user.user_id;
+    if (caller.role === 'UNIT_HEAD') return s.unit_id === caller.unitId;
+    if (payload && payload.unit_id && s.unit_id !== payload.unit_id) return false;
+    return true;
+  });
+}
+
+function getPerformanceComparison(caller, payload) {
+  return {
+    current: getPerformanceSummary(caller, { period: payload && payload.period }),
+    compare: getPerformanceSummary(caller, { period: payload && payload.compare_period }),
+  };
+}
+
+function getPerformanceTrends(caller, payload) {
+  return getPerformanceSummary(caller, payload);
+}
+
+function submitPerformanceReview(caller, payload) {
+  var now = new Date().toISOString();
+  var revId = 'KRV-' + String(Date.now()).slice(-6);
+  appendObject_('KPI_REVIEWS', {
+    review_id: revId,
+    summary_id: payload.summary_id || '',
+    assignment_level: payload.assignment_level || 'UNIT',
+    unit_id: payload.unit_id || caller.unitId,
+    user_id: payload.user_id || '',
+    period: payload.period,
+    reviewer_id: caller.user.user_id,
+    review_stage: 'Submission',
+    review_status: 'Submitted',
+    comments: payload.comments || '',
+    reviewed_at: now,
+    created_at: now,
+  });
+  return { review_id: revId, review_status: 'Submitted' };
+}
+
+function reviewPerformance(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Staff tidak dapat melakukan Performance Review.');
+  var now = new Date().toISOString();
+  var revId = 'KRV-' + String(Date.now()).slice(-6);
+  appendObject_('KPI_REVIEWS', {
+    review_id: revId,
+    summary_id: payload.summary_id || '',
+    assignment_level: payload.assignment_level || 'UNIT',
+    unit_id: payload.unit_id || caller.unitId,
+    user_id: payload.user_id || '',
+    period: payload.period,
+    reviewer_id: caller.user.user_id,
+    review_stage: 'Unit Head Review',
+    review_status: payload.decision || 'Under Review',
+    comments: payload.comments || '',
+    strengths: payload.strengths || '',
+    improvement_areas: payload.improvement_areas || '',
+    recommendation: payload.recommendation || '',
+    reviewed_at: now,
+    created_at: now,
+  });
+  return { review_id: revId, review_status: payload.decision || 'Under Review' };
+}
+
+function requestPerformanceRevision(caller, payload) {
+  if (caller.role === 'STAFF') throw new Error('Akses ditolak.');
+  if (!payload.comments) throw new Error('Catatan perbaikan wajib diisi.');
+  return reviewPerformance(caller, Object.assign({}, payload, { decision: 'Revision Required' }));
+}
+
+function finalizePerformanceReview(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER') {
+    throw new Error('Hanya GA Manager atau Super Admin yang dapat memfinalisasi penilaian kinerja.');
+  }
+  var now = new Date().toISOString();
+  if (payload.summary_id) {
+    updateObjectById_('PERFORMANCE_SUMMARIES', 'summary_id', payload.summary_id, {
+      review_status: 'Finalized',
+      finalized_by: caller.user.user_id,
+      finalized_at: now,
+      updated_at: now,
+    });
+  }
+  writeAudit_(caller, 'FINALIZE_PERFORMANCE_REVIEW', 'PERFORMANCE_SUMMARY', payload.summary_id || '', payload.unit_id, 'Finalisasi penilaian KPI');
+  return { status: 'Finalized', finalized_at: now };
+}
+
+function getPendingPerformanceReviews(caller) {
+  return readSheetAsObjects_('PERFORMANCE_SUMMARIES', false).filter(function (s) {
+    if (s.review_status === 'Finalized') return false;
+    if (caller.role === 'UNIT_HEAD') return s.unit_id === caller.unitId;
+    return caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER';
+  });
+}
+
+function generateUnitKPIReport(caller, payload) {
+  return generatePerformanceReport(caller, Object.assign({}, payload || {}, { report_type: 'unit_kpi' }));
+}
+
+function generateIndividualKPIReport(caller, payload) {
+  return generatePerformanceReport(caller, Object.assign({}, payload || {}, { report_type: 'individual_kpi' }));
+}
+
+function generatePerformanceReport(caller, payload) {
+  return {
+    report_type: (payload && payload.report_type) || 'unit_kpi',
+    generated_at: new Date().toISOString(),
+    assignments: getKPIAssignments(caller, payload),
+    realizations: getKPIRealizations(caller, payload),
+    summaries: getPerformanceSummary(caller, payload),
+  };
+}
+

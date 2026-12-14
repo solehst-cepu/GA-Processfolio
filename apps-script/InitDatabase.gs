@@ -1,7 +1,7 @@
 /**
- * LAZUARDI GA PROCESSFOLIO — Google Sheets 34-Worksheet Initializer (Phase 1, 2, 3 & 4)
+ * LAZUARDI GA PROCESSFOLIO — Google Sheets 39-Worksheet Initializer (Phase 1, 2, 3, 4 & 5)
  * Jalankan fungsi initDatabase() di Google Apps Script Editor.
- * Bersifat idempoten & non-destruktif: menambahkan worksheet baru serta kolom Phase 2, 3 & 4 yang belum ada.
+ * Bersifat idempoten & non-destruktif: menambahkan worksheet baru serta kolom Phase 2, 3, 4 & 5 yang belum ada.
  */
 
 function initDatabase() {
@@ -22,8 +22,8 @@ function initDatabase() {
     { name: 'DOCUMENT_REVISIONS', headers: ['revision_id','document_type','document_id','document_number','unit_id','version','previous_version','change_summary','reason','drive_file_id','drive_url','status','requested_by','requested_at','reviewed_by','reviewed_at','approved_by','approved_at','published_by','published_at','review_notes','created_at','updated_at'] },
     { name: 'DOCUMENT_APPROVALS', headers: ['approval_id','document_type','document_id','document_number','unit_id','version','action','from_status','to_status','actor_user_id','actor_email','actor_role','notes','timestamp'] },
     { name: 'DOCUMENT_SETTINGS', headers: ['setting_id','setting_key','setting_value','description','updated_at','updated_by'] },
-    { name: 'KPI_INDICATORS', headers: ['kpi_id','unit_id','process_id','jd_id','indicator_name','definition','category','direction','target_value','unit_measure','weight_pct','frequency','measurement_method','pic_user_id','max_cap_pct','status','created_at','created_by','updated_at','updated_by'] },
-    { name: 'KPI_REALIZATIONS', headers: ['realization_id','kpi_id','unit_id','period_month','actual_value','achievement_pct','weighted_score','notes','status','created_at','created_by','updated_at','updated_by'] },
+    { name: 'KPI_INDICATORS', headers: ['kpi_id','unit_id','process_id','jd_id','indicator_name','definition','category','direction','target_value','unit_measure','weight_pct','frequency','measurement_method','pic_user_id','max_cap_pct','status','created_at','created_by','updated_at','updated_by','kpi_code','kpi_description','measurement_unit','measurement_type','formula','data_source','position_id','sop_id','rating_scale_max','zero_actual_policy'] },
+    { name: 'KPI_REALIZATIONS', headers: ['realization_id','kpi_id','unit_id','period_month','actual_value','achievement_pct','weighted_score','notes','status','created_at','created_by','updated_at','updated_by','kpi_assignment_id','user_id','period','target_snapshot','achievement_percentage','kpi_score','evidence_reference','evidence_id','data_source','submitted_by','submitted_at','verification_status','verified_by','verified_at','is_na','excluded_reason','calculation_snapshot_json','is_test_data'] },
     { name: 'WORK_LOGS', headers: ['work_log_id','unit_id','process_id','sop_id','staff_user_id','work_date','title','checklist_json','result_summary','issues','status','verified_by','verified_at','verifier_notes','created_at','created_by','updated_at','updated_by','work_id','work_order_id','user_id','work_type','start_time','end_time','duration_minutes','activity_description','result','obstacles','follow_up','evidence_id','submitted_at'] },
     { name: 'EVIDENCE', headers: ['evidence_id','work_log_id','unit_id','file_name','drive_file_id','drive_url','mime_type','uploaded_by','status','created_at','created_by','updated_at','updated_by','work_id','work_order_id','checklist_submission_id','evidence_type','file_size','drive_file_url','description','uploaded_at'] },
     { name: 'EVALUATIONS', headers: ['evaluation_id','unit_id','period_month','process_effectiveness','sop_compliance_pct','kpi_score_pct','findings','risks','service_quality','evaluator_user_id','status','created_at','created_by','updated_at','updated_by'] },
@@ -40,7 +40,12 @@ function initDatabase() {
     { name: 'CHECKLIST_SUBMISSIONS', headers: ['submission_id','template_id','work_id','user_id','unit_id','scheduled_date','submitted_at','compliance_percentage','total_items','compliant_count','non_compliant_count','na_count','needs_action','status','verified_by','verified_at','verifier_notes','created_at','updated_at'] },
     { name: 'CHECKLIST_RESPONSES', headers: ['response_id','submission_id','item_id','answer_value','numeric_value','text_value','notes','evidence_id','follow_up_work_order_id','needs_action','created_at','updated_at'] },
     { name: 'WORK_VERIFICATIONS', headers: ['verification_id','work_id','verifier_id','verification_date','result','notes','required_correction','status','created_at'] },
-    { name: 'WORK_STATUS_HISTORY', headers: ['history_id','entity_type','entity_id','previous_status','new_status','changed_by','change_notes','changed_at'] }
+    { name: 'WORK_STATUS_HISTORY', headers: ['history_id','entity_type','entity_id','previous_status','new_status','changed_by','change_notes','changed_at'] },
+    { name: 'KPI_ASSIGNMENTS', headers: ['kpi_assignment_id','kpi_id','assignment_level','unit_id','user_id','position_id','job_description_id','target','weight','measurement_period','direction','max_cap_pct','minimum_standard','maximum_standard','effective_date','expiry_date','approval_status','approved_by','approved_at','revision_notes','is_test_data','created_by','created_at','updated_at','updated_by'] },
+    { name: 'KPI_REVIEWS', headers: ['review_id','realization_id','summary_id','assignment_level','unit_id','user_id','period','reviewer_id','review_stage','review_status','comments','strengths','improvement_areas','recommendation','reviewed_at','created_at'] },
+    { name: 'PERFORMANCE_SUMMARIES', headers: ['summary_id','assignment_level','unit_id','user_id','period','total_weight','normalized_weight_json','total_score','performance_category','achieved_count','not_achieved_count','not_applicable_count','indicator_count','calculation_version','review_status','finalized_by','finalized_at','correction_notes','is_test_data','created_at','updated_at'] },
+    { name: 'KPI_SCORING_CONFIG', headers: ['config_id','category_name','minimum_score','maximum_score','description','color_token','is_active','created_by','updated_at'] },
+    { name: 'KPI_TEMPLATES', headers: ['template_id','template_name','unit_id','position_id','kpi_id','default_target','default_weight','measurement_period','description','is_active','created_by','created_at','updated_at'] }
   ];
 
   var files = DriveApp.getFilesByName(SPREADSHEET_NAME);
@@ -80,6 +85,6 @@ function initDatabase() {
     ss.deleteSheet(defaultSheet);
   }
 
-  Logger.log('Database siap (34 worksheet): ' + ss.getUrl());
+  Logger.log('Database siap (39 worksheet): ' + ss.getUrl());
   return ss.getId();
 }

@@ -12,7 +12,16 @@ import type {
   DocumentSettingRecord,
   EmployeeAssignmentRecord,
   EvidenceRecord,
+  IndividualPerformanceDashboardPayload,
   JobDescriptionRecord,
+  KpiAssignmentRecord,
+  KpiIndicatorRecord,
+  KpiPackageSummaryPayload,
+  KpiRealizationRecord,
+  KpiReviewRecord,
+  KpiScoringConfigRecord,
+  KpiTemplateRecord,
+  PerformanceSummaryRecord,
   PositionRecord,
   ProcessFlowchartRecord,
   ProcessStakeholderRecord,
@@ -22,6 +31,7 @@ import type {
   SessionInfo,
   SopDocumentRecord,
   SopStepRecord,
+  UnitPerformanceDashboardPayload,
   UnitRecord,
   UserRecord,
   WorkAssignmentMemberRecord,
@@ -1167,4 +1177,435 @@ export const api = {
 
   getWorkNotifications: () =>
     apiRequest<{ notifications: WorkNotificationItem[] }>('/api/work-monitoring/notifications'),
+
+  // ==============================================================
+  // Phase 5: KPI & Performance Management
+  // ==============================================================
+  getKpiMasterData: (params?: { unit_id?: string; category?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      indicators: KpiIndicatorRecord[];
+      templates: KpiTemplateRecord[];
+      scoringConfigs: KpiScoringConfigRecord[];
+    }>(`/api/kpi/indicators${suffix}`);
+  },
+
+  createKpiIndicator: (payload: Record<string, unknown>) =>
+    apiRequest<{ indicator: KpiIndicatorRecord }>('/api/kpi/indicators', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateKpiIndicator: (kpiId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ indicator: KpiIndicatorRecord }>(`/api/kpi/indicators/${encodeURIComponent(kpiId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deactivateKpiIndicator: (kpiId: string, status: 'Aktif' | 'Nonaktif') =>
+    apiRequest<{ indicator: KpiIndicatorRecord }>(
+      `/api/kpi/indicators/${encodeURIComponent(kpiId)}/deactivate`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      }
+    ),
+
+  getKpiTemplates: (params?: { unit_id?: string; position_id?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.position_id) qs.set('position_id', params.position_id);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ templates: KpiTemplateRecord[] }>(`/api/kpi/templates${suffix}`);
+  },
+
+  createKpiTemplate: (payload: Record<string, unknown>) =>
+    apiRequest<{ template: KpiTemplateRecord }>('/api/kpi/templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getKpiScoringConfig: () =>
+    apiRequest<{ configs: KpiScoringConfigRecord[] }>('/api/kpi/scoring-config'),
+
+  updateKpiScoringConfig: (configs: Array<Partial<KpiScoringConfigRecord>>) =>
+    apiRequest<{ configs: KpiScoringConfigRecord[] }>('/api/kpi/scoring-config', {
+      method: 'PUT',
+      body: JSON.stringify({ configs }),
+    }),
+
+  getKpiAssignments: (params?: {
+    level?: 'UNIT' | 'INDIVIDUAL';
+    unit_id?: string;
+    user_id?: string;
+    period?: string;
+    include_test?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.level) qs.set('level', params.level);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.period) qs.set('period', params.period);
+    if (params?.include_test) qs.set('include_test', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      assignments: Array<KpiAssignmentRecord & { indicator: KpiIndicatorRecord | null }>;
+      weightTotals: Record<string, { totalWeight: number; valid: boolean; count: number }>;
+    }>(`/api/kpi/assignments${suffix}`);
+  },
+
+  createKpiAssignment: (payload: Record<string, unknown>) =>
+    apiRequest<{ assignment: KpiAssignmentRecord }>('/api/kpi/assignments', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  copyKpiTemplatesToAssignment: (payload: {
+    assignment_level: 'UNIT' | 'INDIVIDUAL';
+    unit_id: string;
+    user_id?: string;
+    position_id?: string;
+    measurement_period?: string;
+    is_test_data?: boolean;
+  }) =>
+    apiRequest<{
+      createdCount: number;
+      assignments: KpiAssignmentRecord[];
+      notice: string;
+    }>('/api/kpi/assignments/copy-template', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateKpiAssignment: (id: string, payload: Record<string, unknown>) =>
+    apiRequest<{ assignment: KpiAssignmentRecord }>(`/api/kpi/assignments/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  approveKpiAssignment: (id: string, notes?: string) =>
+    apiRequest<{ assignment: KpiAssignmentRecord }>(
+      `/api/kpi/assignments/${encodeURIComponent(id)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }
+    ),
+
+  reviseKpiAssignment: (
+    id: string,
+    payload: { revision_notes: string; target?: number | string; weight?: number | string }
+  ) =>
+    apiRequest<{ assignment: KpiAssignmentRecord }>(
+      `/api/kpi/assignments/${encodeURIComponent(id)}/revise`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  getKpiRealizations: (params?: {
+    period?: string;
+    unit_id?: string;
+    user_id?: string;
+    position_id?: string;
+    assignment_level?: 'UNIT' | 'INDIVIDUAL';
+    include_test?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set('period', params.period);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.position_id) qs.set('position_id', params.position_id);
+    if (params?.assignment_level) qs.set('assignment_level', params.assignment_level);
+    if (params?.include_test) qs.set('include_test', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      realizations: Array<
+        KpiRealizationRecord & {
+          assignment: KpiAssignmentRecord | null;
+          indicator: KpiIndicatorRecord | null;
+        }
+      >;
+    }>(`/api/kpi/realizations${suffix}`);
+  },
+
+  calculatePhase4KpiRealization: (kpi_assignment_id: string, period: string) =>
+    apiRequest<{
+      autoResult: {
+        actual_value: string;
+        data_source: string;
+        evidence_reference: string;
+        summary_note: string;
+        matched_ids: string[];
+      };
+      calculation: {
+        is_na: boolean;
+        achievement_percentage: number | null;
+        kpi_score: number | null;
+        formula_note: string;
+        weighted_score: number;
+        target_snapshot: string;
+        weight: number;
+      };
+    }>('/api/kpi/realizations/calculate-phase4', {
+      method: 'POST',
+      body: JSON.stringify({ kpi_assignment_id, period }),
+    }),
+
+  createKpiRealization: (payload: Record<string, unknown>) =>
+    apiRequest<{ realization: KpiRealizationRecord }>('/api/kpi/realizations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateKpiRealization: (id: string, payload: Record<string, unknown>) =>
+    apiRequest<{ realization: KpiRealizationRecord }>(
+      `/api/kpi/realizations/${encodeURIComponent(id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  submitKpiRealization: (id: string) =>
+    apiRequest<{ realization: KpiRealizationRecord }>(
+      `/api/kpi/realizations/${encodeURIComponent(id)}/submit`,
+      { method: 'POST' }
+    ),
+
+  verifyKpiRealization: (id: string, decision: 'Verified' | 'Revision Required', notes?: string) =>
+    apiRequest<{ realization: KpiRealizationRecord }>(
+      `/api/kpi/realizations/${encodeURIComponent(id)}/verify`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision, notes }),
+      }
+    ),
+
+  uploadKpiRealizationEvidence: (
+    id: string,
+    payload: { file_name: string; mime_type: string; file_base64: string; description?: string }
+  ) =>
+    apiRequest<{ evidence: EvidenceRecord; realization: KpiRealizationRecord }>(
+      `/api/kpi/realizations/${encodeURIComponent(id)}/upload-evidence`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  calculatePackagePerformance: (payload: {
+    assignment_level: 'UNIT' | 'INDIVIDUAL';
+    unit_id: string;
+    user_id?: string;
+    period: string;
+    include_test?: boolean;
+  }) =>
+    apiRequest<{ packageSummary: KpiPackageSummaryPayload }>('/api/kpi/performance/calculate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getUnitPerformanceDashboard: (params?: {
+    period?: string;
+    period_mode?: 'month' | 'quarter' | 'semester' | 'year' | 'all';
+    unit_id?: string;
+    category?: string;
+    include_test?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set('period', params.period);
+    if (params?.period_mode) qs.set('period_mode', params.period_mode);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.category) qs.set('category', params.category);
+    if (params?.include_test) qs.set('include_test', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<UnitPerformanceDashboardPayload>(
+      `/api/kpi/performance/unit-dashboard${suffix}`
+    );
+  },
+
+  getIndividualPerformanceDashboard: (params?: {
+    period?: string;
+    unit_id?: string;
+    user_id?: string;
+    position_id?: string;
+    include_test?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set('period', params.period);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.position_id) qs.set('position_id', params.position_id);
+    if (params?.include_test) qs.set('include_test', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<IndividualPerformanceDashboardPayload>(
+      `/api/kpi/performance/individual-dashboard${suffix}`
+    );
+  },
+
+  getPerformanceReviews: (params?: { period?: string; unit_id?: string; include_test?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set('period', params.period);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.include_test) qs.set('include_test', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      period: string;
+      packages: Array<
+        KpiPackageSummaryPayload & {
+          review_status: string;
+          reviews: KpiReviewRecord[];
+          items: Array<{
+            assignment: KpiAssignmentRecord;
+            indicator: KpiIndicatorRecord | null;
+            realization: KpiRealizationRecord | null;
+          }>;
+        }
+      >;
+    }>(`/api/kpi/reviews${suffix}`);
+  },
+
+  submitPerformanceReview: (payload: {
+    assignment_level: 'UNIT' | 'INDIVIDUAL';
+    unit_id: string;
+    user_id?: string;
+    period: string;
+    comments?: string;
+    include_test?: boolean;
+  }) =>
+    apiRequest<{
+      summary: PerformanceSummaryRecord;
+      review: KpiReviewRecord;
+      packageSummary: KpiPackageSummaryPayload;
+    }>('/api/kpi/reviews/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  submitUnitHeadPerformanceReview: (payload: {
+    assignment_level: 'UNIT' | 'INDIVIDUAL';
+    unit_id: string;
+    user_id?: string;
+    period: string;
+    decision: 'Under Review' | 'Revision Required';
+    comments?: string;
+    strengths?: string;
+    improvement_areas?: string;
+    recommendation?: string;
+    include_test?: boolean;
+  }) =>
+    apiRequest<{
+      summary: PerformanceSummaryRecord;
+      review: KpiReviewRecord;
+      packageSummary: KpiPackageSummaryPayload;
+    }>('/api/kpi/reviews/unit-head', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  finalizePerformanceReview: (payload: {
+    assignment_level: 'UNIT' | 'INDIVIDUAL';
+    unit_id: string;
+    user_id?: string;
+    period: string;
+    decision: 'Finalized' | 'Revision Required';
+    comments?: string;
+    strengths?: string;
+    improvement_areas?: string;
+    recommendation?: string;
+    include_test?: boolean;
+  }) =>
+    apiRequest<{
+      summary: PerformanceSummaryRecord;
+      review: KpiReviewRecord;
+      packageSummary: KpiPackageSummaryPayload;
+    }>('/api/kpi/reviews/finalize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  reopenFinalizedPerformance: (summary_id: string, correction_notes: string) =>
+    apiRequest<{ summary: PerformanceSummaryRecord; review: KpiReviewRecord }>(
+      '/api/kpi/reviews/reopen',
+      {
+        method: 'POST',
+        body: JSON.stringify({ summary_id, correction_notes }),
+      }
+    ),
+
+  getPerformanceReports: (params?: {
+    report_type?: string;
+    period?: string;
+    compare_period?: string;
+    unit_id?: string;
+    position_id?: string;
+    user_id?: string;
+    include_test?: boolean;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.report_type) qs.set('report_type', params.report_type);
+    if (params?.period) qs.set('period', params.period);
+    if (params?.compare_period) qs.set('compare_period', params.compare_period);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.position_id) qs.set('position_id', params.position_id);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.include_test) qs.set('include_test', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      report_type: string;
+      period: string;
+      compare_period: string | null;
+      generated_at: string;
+      rows: Array<{
+        row_id: string;
+        level: string;
+        unit_id: string;
+        unit_name: string;
+        user_id: string;
+        person_name: string;
+        position_name: string;
+        kpi_code: string;
+        kpi_name: string;
+        period: string;
+        target: string;
+        actual: string;
+        achievement_pct: string;
+        kpi_score: string;
+        weight: string;
+        weighted_score: string;
+        package_total_score: string;
+        performance_category: string;
+        verification_status: string;
+        reviewer_notes: string;
+        recommendation: string;
+        compare_period?: string;
+        compare_score?: string;
+        delta_score?: string;
+      }>;
+      packageSummaries: Array<{
+        level: string;
+        unit_id: string;
+        unit_name: string;
+        user_id: string;
+        person_name: string;
+        period: string;
+        total_score: number;
+        performance_category: string;
+        achieved_count: number;
+        not_achieved_count: number;
+        not_applicable_count: number;
+        compare_score: number | null;
+        delta_total: number | null;
+        reviewer_notes: string;
+        recommendation: string;
+      }>;
+    }>(`/api/kpi/reports${suffix}`);
+  },
 };
+

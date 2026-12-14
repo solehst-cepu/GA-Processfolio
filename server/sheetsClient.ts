@@ -14,6 +14,9 @@ import {
   type DocumentSettingRecord,
   type EmployeeAssignmentRecord,
   type JobDescriptionRecord,
+  type KpiIndicatorRecord,
+  type KpiScoringConfigRecord,
+  type KpiTemplateRecord,
   type PositionRecord,
   type ProcessFlowchartRecord,
   type ProcessStakeholderRecord,
@@ -1412,6 +1415,27 @@ export async function initializeDatabaseAndDrive(
       }
     }
 
+    if ((currentData['KPI_SCORING_CONFIG'] ?? []).length === 0) {
+      seedPayloads.push({
+        sheet: 'KPI_SCORING_CONFIG',
+        rows: buildDefaultScoringConfigs(now, actorEmail) as unknown as Record<string, unknown>[],
+      });
+    }
+
+    if ((currentData['KPI_INDICATORS'] ?? []).length === 0) {
+      const defaultCatalog = buildDefaultKpiCatalogAndTemplates(now, actorEmail);
+      seedPayloads.push({
+        sheet: 'KPI_INDICATORS',
+        rows: defaultCatalog.indicators as unknown as Record<string, unknown>[],
+      });
+      if ((currentData['KPI_TEMPLATES'] ?? []).length === 0) {
+        seedPayloads.push({
+          sheet: 'KPI_TEMPLATES',
+          rows: defaultCatalog.templates as unknown as Record<string, unknown>[],
+        });
+      }
+    }
+
     const seedValueData: Array<{ range: string; values: string[][] }> = [];
 
     for (const payload of seedPayloads) {
@@ -1458,7 +1482,137 @@ export async function initializeDatabaseAndDrive(
 }
 
 const migratedSpreadsheets = new Set<string>();
-const SCHEMA_MIGRATION_VERSION = 'v4_phase4';
+const SCHEMA_MIGRATION_VERSION = 'v5_phase5';
+
+export function buildDefaultScoringConfigs(now: string, actorEmail: string): KpiScoringConfigRecord[] {
+  return [
+    { config_id: 'KSC-0001', category_name: 'Excellent', minimum_score: '90', maximum_score: '100', description: 'Pencapaian melampaui standar dengan eksekusi sangat konsisten.', color_token: 'emerald', is_active: 'true', created_by: actorEmail, updated_at: now },
+    { config_id: 'KSC-0002', category_name: 'Very Good', minimum_score: '80', maximum_score: '89.99', description: 'Pencapaian kuat di atas target standar operasional.', color_token: 'green', is_active: 'true', created_by: actorEmail, updated_at: now },
+    { config_id: 'KSC-0003', category_name: 'Good', minimum_score: '70', maximum_score: '79.99', description: 'Pencapaian memenuhi standar minimal layanan Lazuardi.', color_token: 'amber', is_active: 'true', created_by: actorEmail, updated_at: now },
+    { config_id: 'KSC-0004', category_name: 'Needs Improvement', minimum_score: '60', maximum_score: '69.99', description: 'Perlu pendampingan dan tindak lanjut perbaikan proses.', color_token: 'orange', is_active: 'true', created_by: actorEmail, updated_at: now },
+    { config_id: 'KSC-0005', category_name: 'Poor', minimum_score: '0', maximum_score: '59.99', description: 'Di bawah standar operasional dan memerlukan intervensi segera.', color_token: 'red', is_active: 'true', created_by: actorEmail, updated_at: now },
+  ];
+}
+
+export function buildDefaultKpiCatalogAndTemplates(
+  now: string,
+  actorEmail: string
+): { indicators: KpiIndicatorRecord[]; templates: KpiTemplateRecord[] } {
+  const specs: Array<{
+    kpi_id: string;
+    kpi_code: string;
+    unit_id: string;
+    position_id: string;
+    jd_id: string;
+    process_id: string;
+    sop_id: string;
+    indicator_name: string;
+    kpi_description: string;
+    category: string;
+    measurement_unit: string;
+    measurement_type: string;
+    direction: string;
+    formula: string;
+    data_source: string;
+    target_value: string;
+    weight_pct: string;
+    zero_actual_policy: string;
+    template_name: string;
+  }> = [
+    // SECURITY
+    { kpi_id: 'KPI-0001', kpi_code: 'KPI-SEC-001', unit_id: 'UNT-0001', position_id: 'POS-0003', jd_id: 'JD-0001', process_id: 'BP-0001', sop_id: 'SOP-0001', indicator_name: 'Kepatuhan pelaksanaan patroli', kpi_description: 'Persentase pelaksanaan patroli shift sesuai jadwal dan titik kontrol kampus.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Patroli Terlaksana & Terverifikasi / Patroli Terjadwal) × 100%', data_source: 'Work Assignments', target_value: '100', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Security' },
+    { kpi_id: 'KPI-0002', kpi_code: 'KPI-SEC-002', unit_id: 'UNT-0001', position_id: 'POS-0003', jd_id: 'JD-0001', process_id: 'BP-0001', sop_id: 'SOP-0001', indicator_name: 'Ketepatan pencatatan tamu', kpi_description: 'Persentase tamu yang tercatat lengkap dengan verifikasi identitas dan Visitor Pass.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Log Tamu Lengkap / Total Kunjungan Tamu) × 100%', data_source: 'Work Logs', target_value: '100', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Security' },
+    { kpi_id: 'KPI-0003', kpi_code: 'KPI-SEC-003', unit_id: 'UNT-0001', position_id: 'POS-0002', jd_id: 'JD-0001', process_id: 'BP-0001', sop_id: 'SOP-0001', indicator_name: 'Kecepatan penanganan kejadian', kpi_description: 'Rata-rata waktu respons awal terhadap laporan/insiden keamanan (menit).', category: 'Service Performance', measurement_unit: 'Menit', measurement_type: 'Duration', direction: 'Lower is Better', formula: 'Target Menit / Aktual Rata-rata Menit Respons × 100%', data_source: 'Work Orders', target_value: '5', weight_pct: '20', zero_actual_policy: 'allow_100', template_name: 'Template Rekomendasi Security' },
+    { kpi_id: 'KPI-0004', kpi_code: 'KPI-SEC-004', unit_id: 'UNT-0001', position_id: 'POS-0003', jd_id: 'JD-0001', process_id: 'BP-0001', sop_id: 'SOP-0001', indicator_name: 'Kepatuhan checklist keamanan', kpi_description: 'Rata-rata skor kepatuhan checklist pengamanan pos dan perimeter terverifikasi.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: 'Rata-rata compliance_percentage Checklist Submissions terverifikasi', data_source: 'Checklist Submissions', target_value: '95', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Security' },
+    { kpi_id: 'KPI-0005', kpi_code: 'KPI-SEC-005', unit_id: 'UNT-0001', position_id: 'POS-0002', jd_id: 'JD-0001', process_id: 'BP-0001', sop_id: 'SOP-0001', indicator_name: 'Kualitas layanan keamanan', kpi_description: 'Penilaian kualitas layanan dan keramahan pos keamanan (skala 1–5).', category: 'Service Performance', measurement_unit: 'Skor (1-5)', measurement_type: 'Rating', direction: 'Higher is Better', formula: '(Skor Rating Aktual / Target Skala 5) × 100%', data_source: 'Manual Input', target_value: '4.5', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Security' },
+
+    // RESOURCES
+    { kpi_id: 'KPI-0006', kpi_code: 'KPI-RES-001', unit_id: 'UNT-0002', position_id: 'POS-0005', jd_id: 'JD-0002', process_id: 'BP-0002', sop_id: '', indicator_name: 'Akurasi stok barang', kpi_description: 'Persentase kesesuaian stok fisik terhadap catatan inventaris Resources.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Item Sesuai Stock Opname / Total Item Diperiksa) × 100%', data_source: 'Checklist Submissions', target_value: '98', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Resources' },
+    { kpi_id: 'KPI-0007', kpi_code: 'KPI-RES-002', unit_id: 'UNT-0002', position_id: 'POS-0005', jd_id: 'JD-0002', process_id: 'BP-0002', sop_id: '', indicator_name: 'Ketepatan pemenuhan permintaan', kpi_description: 'Persentase permintaan logistik, seragam, dan perbaikan sarana selesai tepat SLA.', category: 'Service Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Work Order Selesai & Terverifikasi / Total Work Order) × 100%', data_source: 'Work Orders', target_value: '95', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Resources' },
+    { kpi_id: 'KPI-0008', kpi_code: 'KPI-RES-003', unit_id: 'UNT-0002', position_id: 'POS-0004', jd_id: 'JD-0002', process_id: 'BP-0002', sop_id: '', indicator_name: 'Ketertiban administrasi barang', kpi_description: 'Kelengkapan berita acara serah terima dan log aset terverifikasi.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Penugasan Terverifikasi / Total Penugasan) × 100%', data_source: 'Work Verifications', target_value: '100', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Resources' },
+    { kpi_id: 'KPI-0009', kpi_code: 'KPI-RES-004', unit_id: 'UNT-0002', position_id: 'POS-0005', jd_id: 'JD-0002', process_id: 'BP-0002', sop_id: '', indicator_name: 'Akurasi pencatatan pengeluaran', kpi_description: 'Persentase pencatatan log pemakaian material dan pengeluaran operasional yang valid.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Log Terverifikasi / Total Log Pengeluaran) × 100%', data_source: 'Work Logs', target_value: '98', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Resources' },
+    { kpi_id: 'KPI-0010', kpi_code: 'KPI-RES-005', unit_id: 'UNT-0002', position_id: 'POS-0004', jd_id: 'JD-0002', process_id: 'BP-0002', sop_id: '', indicator_name: 'Kualitas layanan Resources Room', kpi_description: 'Tingkat kepuasan guru dan unit terhadap dukungan logistik & fasilitas (skala 1–5).', category: 'Service Performance', measurement_unit: 'Skor (1-5)', measurement_type: 'Rating', direction: 'Higher is Better', formula: '(Rating Aktual / Target Rating) × 100%', data_source: 'Manual Input', target_value: '4.5', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Resources' },
+
+    // DRIVER & TRANSPORTATION
+    { kpi_id: 'KPI-0011', kpi_code: 'KPI-DRV-001', unit_id: 'UNT-0003', position_id: 'POS-0006', jd_id: '', process_id: 'BP-0003', sop_id: '', indicator_name: 'Kesiapan kendaraan', kpi_description: 'Persentase armada operasional dalam kondisi layak pakai harian.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Armada Layak / Total Armada Terjadwal) × 100%', data_source: 'Checklist Submissions', target_value: '100', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Driver & Transportation' },
+    { kpi_id: 'KPI-0012', kpi_code: 'KPI-DRV-002', unit_id: 'UNT-0003', position_id: 'POS-0007', jd_id: '', process_id: 'BP-0003', sop_id: '', indicator_name: 'Ketepatan pelaksanaan perjalanan', kpi_description: 'Persentase penugasan perjalanan dinas yang diselesaikan tepat waktu.', category: 'Service Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Perjalanan Selesai Terverifikasi / Total Penugasan) × 100%', data_source: 'Work Assignments', target_value: '95', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Driver & Transportation' },
+    { kpi_id: 'KPI-0013', kpi_code: 'KPI-DRV-003', unit_id: 'UNT-0003', position_id: 'POS-0007', jd_id: '', process_id: 'BP-0003', sop_id: '', indicator_name: 'Kepatuhan checklist kendaraan', kpi_description: 'Kepatuhan pengisian checklist pra-jalan kendaraan sebelum berangkat.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: 'Rata-rata kepatuhan Checklist Submissions kendaraan', data_source: 'Checklist Submissions', target_value: '100', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Driver & Transportation' },
+    { kpi_id: 'KPI-0014', kpi_code: 'KPI-DRV-004', unit_id: 'UNT-0003', position_id: 'POS-0007', jd_id: '', process_id: 'BP-0003', sop_id: '', indicator_name: 'Ketertiban laporan perjalanan', kpi_description: 'Jumlah laporan perjalanan dan BBM yang tercatat lengkap serta terverifikasi.', category: 'Compliance Performance', measurement_unit: 'Laporan', measurement_type: 'Quantity', direction: 'Higher is Better', formula: 'Jumlah Work Logs terverifikasi per periode', data_source: 'Work Logs', target_value: '20', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Driver & Transportation' },
+    { kpi_id: 'KPI-0015', kpi_code: 'KPI-DRV-005', unit_id: 'UNT-0003', position_id: 'POS-0006', jd_id: '', process_id: 'BP-0003', sop_id: '', indicator_name: 'Keselamatan operasional', kpi_description: 'Jumlah insiden keselamatan jalan selama periode pengukuran (nol insiden).', category: 'Compliance Performance', measurement_unit: 'Insiden', measurement_type: 'Numeric', direction: 'Lower is Better', formula: '0 insiden = 100%', data_source: 'Manual Input', target_value: '1', weight_pct: '20', zero_actual_policy: 'allow_100', template_name: 'Template Rekomendasi Driver & Transportation' },
+
+    // INFORMATION TECHNOLOGY
+    { kpi_id: 'KPI-0016', kpi_code: 'KPI-IT-001', unit_id: 'UNT-0004', position_id: 'POS-0009', jd_id: '', process_id: 'BP-0004', sop_id: '', indicator_name: 'Kecepatan respons tiket', kpi_description: 'Rata-rata waktu penyelesaian tiket helpdesk TIK (jam).', category: 'Service Performance', measurement_unit: 'Jam', measurement_type: 'Duration', direction: 'Lower is Better', formula: '(Target Jam / Aktual Rata-rata Jam) × 100%', data_source: 'Work Orders', target_value: '4', weight_pct: '20', zero_actual_policy: 'allow_100', template_name: 'Template Rekomendasi IT' },
+    { kpi_id: 'KPI-0017', kpi_code: 'KPI-IT-002', unit_id: 'UNT-0004', position_id: 'POS-0009', jd_id: '', process_id: 'BP-0004', sop_id: '', indicator_name: 'Persentase penyelesaian tiket', kpi_description: 'Persentase tiket bantuan IT berstatus Verified atau Closed dari total tiket masuk.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Tiket Selesai / Total Tiket) × 100%', data_source: 'Work Orders', target_value: '95', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi IT' },
+    { kpi_id: 'KPI-0018', kpi_code: 'KPI-IT-003', unit_id: 'UNT-0004', position_id: 'POS-0008', jd_id: '', process_id: 'BP-0004', sop_id: '', indicator_name: 'Ketersediaan layanan jaringan', kpi_description: 'Persentase uptime infrastruktur Wi-Fi dan server sekolah selama jam belajar.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Jam Uptime / Total Jam Operasional) × 100%', data_source: 'Manual Input', target_value: '99', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi IT' },
+    { kpi_id: 'KPI-0019', kpi_code: 'KPI-IT-004', unit_id: 'UNT-0004', position_id: 'POS-0009', jd_id: '', process_id: 'BP-0004', sop_id: '', indicator_name: 'Kepatuhan preventive maintenance', kpi_description: 'Persentase pelaksanaan maintenance berkala perangkat ajar dan lab.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Maintenance Terverifikasi / Total Jadwal) × 100%', data_source: 'Work Assignments', target_value: '100', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi IT' },
+    { kpi_id: 'KPI-0020', kpi_code: 'KPI-IT-005', unit_id: 'UNT-0004', position_id: 'POS-0008', jd_id: '', process_id: 'BP-0004', sop_id: '', indicator_name: 'Kepuasan pengguna layanan IT', kpi_description: 'Skor kepuasan guru dan staf terhadap dukungan IT (skala 1–5).', category: 'Service Performance', measurement_unit: 'Skor (1-5)', measurement_type: 'Rating', direction: 'Higher is Better', formula: '(Rating Aktual / Target Rating) × 100%', data_source: 'Manual Input', target_value: '4.5', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi IT' },
+
+    // KANTIN & LAZMART
+    { kpi_id: 'KPI-0021', kpi_code: 'KPI-KLM-001', unit_id: 'UNT-0005', position_id: 'POS-0010', jd_id: '', process_id: 'BP-0005', sop_id: '', indicator_name: 'Kepatuhan kebersihan', kpi_description: 'Skor kepatuhan checklist sanitasi dapur, penyajian, dan area kantin.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: 'Rata-rata compliance_percentage Checklist Kebersihan Kantin', data_source: 'Checklist Submissions', target_value: '95', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Kantin & Lazmart' },
+    { kpi_id: 'KPI-0022', kpi_code: 'KPI-KLM-002', unit_id: 'UNT-0005', position_id: 'POS-0011', jd_id: '', process_id: 'BP-0005', sop_id: '', indicator_name: 'Ketersediaan barang', kpi_description: 'Persentase ketersediaan stok barang kebutuhan utama Lazmart tanpa stock-out.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Hari Stok Lengkap / Total Hari Operasional) × 100%', data_source: 'Manual Input', target_value: '95', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Kantin & Lazmart' },
+    { kpi_id: 'KPI-0023', kpi_code: 'KPI-KLM-003', unit_id: 'UNT-0005', position_id: 'POS-0011', jd_id: '', process_id: 'BP-0005', sop_id: '', indicator_name: 'Ketertiban pencatatan transaksi', kpi_description: 'Kesesuaian pencatatan transaksi harian Lazmart dengan laporan kas.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Log Transaksi Terverifikasi / Total Hari) × 100%', data_source: 'Work Logs', target_value: '100', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Kantin & Lazmart' },
+    { kpi_id: 'KPI-0024', kpi_code: 'KPI-KLM-004', unit_id: 'UNT-0005', position_id: 'POS-0010', jd_id: '', process_id: 'BP-0005', sop_id: '', indicator_name: 'Ketepatan laporan operasional', kpi_description: 'Persentase laporan operasional dan stok yang diselesaikan tepat waktu.', category: 'Operational Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Penugasan Laporan Selesai / Total Penugasan) × 100%', data_source: 'Work Assignments', target_value: '100', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Kantin & Lazmart' },
+    { kpi_id: 'KPI-0025', kpi_code: 'KPI-KLM-005', unit_id: 'UNT-0005', position_id: 'POS-0011', jd_id: '', process_id: 'BP-0005', sop_id: '', indicator_name: 'Kualitas pelayanan', kpi_description: 'Penilaian kualitas layanan pelanggan Kantin & Lazmart (skala 1–5).', category: 'Service Performance', measurement_unit: 'Skor (1-5)', measurement_type: 'Rating', direction: 'Higher is Better', formula: '(Rating Aktual / Target Rating) × 100%', data_source: 'Manual Input', target_value: '4.5', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Kantin & Lazmart' },
+
+    // ANTAR JEMPUT SEKOLAH
+    { kpi_id: 'KPI-0026', kpi_code: 'KPI-AJS-001', unit_id: 'UNT-0006', position_id: 'POS-0012', jd_id: '', process_id: 'BP-0006', sop_id: '', indicator_name: 'Ketepatan waktu layanan', kpi_description: 'Persentase kedatangan dan kepulangan armada antar jemput sesuai jadwal rute.', category: 'Service Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Rute Tepat Waktu / Total Perjalanan Rute) × 100%', data_source: 'Work Assignments', target_value: '95', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Antar Jemput' },
+    { kpi_id: 'KPI-0027', kpi_code: 'KPI-AJS-002', unit_id: 'UNT-0006', position_id: 'POS-0013', jd_id: '', process_id: 'BP-0006', sop_id: '', indicator_name: 'Kepatuhan prosedur keselamatan', kpi_description: 'Skor kepatuhan checklist keselamatan penumpang dan sabuk pengaman.', category: 'Compliance Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: 'Rata-rata compliance_percentage Checklist Keselamatan Shuttle', data_source: 'Checklist Submissions', target_value: '100', weight_pct: '25', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Antar Jemput' },
+    { kpi_id: 'KPI-0028', kpi_code: 'KPI-AJS-003', unit_id: 'UNT-0006', position_id: 'POS-0013', jd_id: '', process_id: 'BP-0006', sop_id: '', indicator_name: 'Kelengkapan laporan perjalanan', kpi_description: 'Kelengkapan absensi naik-turun siswa dan laporan harian pendamping rute.', category: 'Operational Performance', measurement_unit: 'Laporan', measurement_type: 'Quantity', direction: 'Higher is Better', formula: 'Jumlah Work Logs harian terverifikasi per bulan', data_source: 'Work Logs', target_value: '20', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Antar Jemput' },
+    { kpi_id: 'KPI-0029', kpi_code: 'KPI-AJS-004', unit_id: 'UNT-0006', position_id: 'POS-0012', jd_id: '', process_id: 'BP-0006', sop_id: '', indicator_name: 'Penanganan keluhan', kpi_description: 'Persentase tiket/keluhan orang tua yang diselesaikan tuntas.', category: 'Improvement Performance', measurement_unit: '%', measurement_type: 'Percentage', direction: 'Higher is Better', formula: '(Keluhan Selesai / Total Keluhan) × 100%', data_source: 'Work Orders', target_value: '100', weight_pct: '15', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Antar Jemput' },
+    { kpi_id: 'KPI-0030', kpi_code: 'KPI-AJS-005', unit_id: 'UNT-0006', position_id: 'POS-0012', jd_id: '', process_id: 'BP-0006', sop_id: '', indicator_name: 'Kualitas pelayanan kepada siswa dan orang tua', kpi_description: 'Survei kepuasan siswa dan orang tua terhadap layanan shuttle (skala 1–5).', category: 'Service Performance', measurement_unit: 'Skor (1-5)', measurement_type: 'Rating', direction: 'Higher is Better', formula: '(Rating Aktual / Target Rating) × 100%', data_source: 'Manual Input', target_value: '4.5', weight_pct: '20', zero_actual_policy: 'na', template_name: 'Template Rekomendasi Antar Jemput' },
+  ];
+
+  const indicators: KpiIndicatorRecord[] = specs.map((s) => ({
+    kpi_id: s.kpi_id,
+    kpi_code: s.kpi_code,
+    indicator_name: s.indicator_name,
+    kpi_description: s.kpi_description,
+    definition: s.kpi_description,
+    category: s.category,
+    measurement_unit: s.measurement_unit,
+    unit_measure: s.measurement_unit,
+    measurement_type: s.measurement_type,
+    formula: s.formula,
+    data_source: s.data_source,
+    direction: s.direction,
+    target_value: s.target_value,
+    weight_pct: s.weight_pct,
+    frequency: 'Bulanan',
+    measurement_method: s.formula,
+    unit_id: s.unit_id,
+    position_id: s.position_id,
+    jd_id: s.jd_id,
+    process_id: s.process_id,
+    sop_id: s.sop_id,
+    pic_user_id: '',
+    max_cap_pct: '100',
+    rating_scale_max: '5',
+    zero_actual_policy: s.zero_actual_policy,
+    status: 'Aktif',
+    created_at: now,
+    created_by: actorEmail,
+    updated_at: now,
+    updated_by: actorEmail,
+  }));
+
+  const templates: KpiTemplateRecord[] = specs.map((s, idx) => ({
+    template_id: `KPT-${String(idx + 1).padStart(4, '0')}`,
+    template_name: s.template_name,
+    unit_id: s.unit_id,
+    position_id: s.position_id,
+    kpi_id: s.kpi_id,
+    default_target: s.target_value,
+    default_weight: s.weight_pct,
+    measurement_period: 'Bulanan',
+    description: `Rekomendasi awal (perlu persetujuan GA Manager): ${s.kpi_description}`,
+    is_active: 'true',
+    created_by: actorEmail,
+    created_at: now,
+    updated_at: now,
+  }));
+
+  return { indicators, templates };
+}
 
 export async function ensurePhase2Migration(
   accessToken: string,
@@ -1505,12 +1659,18 @@ export async function ensurePhase2Migration(
 
     const headerUpdates: Array<{ range: string; values: string[][] }> = [];
     const formatRequests: Array<Record<string, unknown>> = [];
+    const resolvedHeadersBySheet = new Map<string, string[]>();
+    const hasDataRowsBySheet = new Map<string, boolean>();
 
     WORKSHEET_SCHEMAS.forEach((schema, idx) => {
       const existingRows = rawRes.valueRanges?.[idx]?.values ?? [];
       const currentRow1 = (existingRows[0] ?? []).map((c) => String(c ?? '').trim()).filter(Boolean);
+      const hasRow2 = Boolean(existingRows[1] && existingRows[1].some((c) => String(c ?? '').trim() !== ''));
+      hasDataRowsBySheet.set(schema.name, hasRow2);
+
       if (currentRow1.length === 0) {
         headerUpdates.push({ range: `'${schema.name}'!A1`, values: [schema.headers] });
+        resolvedHeadersBySheet.set(schema.name, schema.headers);
         const sid = sheetIdByTitle.get(schema.name);
         if (sid !== undefined) {
           formatRequests.push({
@@ -1535,10 +1695,12 @@ export async function ensurePhase2Migration(
       } else {
         const existingSet = new Set(currentRow1);
         const missing = schema.headers.filter((h) => !existingSet.has(h));
+        const finalHeaders = missing.length > 0 ? [...currentRow1, ...missing] : currentRow1;
+        resolvedHeadersBySheet.set(schema.name, finalHeaders);
         if (missing.length > 0) {
           headerUpdates.push({
             range: `'${schema.name}'!A1`,
-            values: [[...currentRow1, ...missing]],
+            values: [finalHeaders],
           });
         }
       }
@@ -1562,16 +1724,58 @@ export async function ensurePhase2Migration(
       });
     }
 
-    if (missingSheets.length > 0 || headerUpdates.length > 0) {
+    // Safely seed Phase 5 scoring tiers & template catalog when migrating existing spreadsheets
+    const now = new Date().toISOString();
+    const migrationSeeds: Array<{ range: string; values: string[][] }> = [];
+    if (!hasDataRowsBySheet.get('KPI_SCORING_CONFIG')) {
+      const headers = resolvedHeadersBySheet.get('KPI_SCORING_CONFIG') ?? [];
+      const rows = buildDefaultScoringConfigs(now, actorEmail);
+      if (headers.length > 0) {
+        migrationSeeds.push({
+          range: `'KPI_SCORING_CONFIG'!A2`,
+          values: rows.map((r) => headers.map((h) => sanitizeCellValue((r as unknown as Record<string, unknown>)[h]))),
+        });
+      }
+    }
+    if (!hasDataRowsBySheet.get('KPI_INDICATORS')) {
+      const indHeaders = resolvedHeadersBySheet.get('KPI_INDICATORS') ?? [];
+      const tplHeaders = resolvedHeadersBySheet.get('KPI_TEMPLATES') ?? [];
+      const { indicators, templates } = buildDefaultKpiCatalogAndTemplates(now, actorEmail);
+      if (indHeaders.length > 0) {
+        migrationSeeds.push({
+          range: `'KPI_INDICATORS'!A2`,
+          values: indicators.map((r) => indHeaders.map((h) => sanitizeCellValue((r as unknown as Record<string, unknown>)[h]))),
+        });
+      }
+      if (!hasDataRowsBySheet.get('KPI_TEMPLATES') && tplHeaders.length > 0) {
+        migrationSeeds.push({
+          range: `'KPI_TEMPLATES'!A2`,
+          values: templates.map((r) => tplHeaders.map((h) => sanitizeCellValue((r as unknown as Record<string, unknown>)[h]))),
+        });
+      }
+    }
+
+    if (migrationSeeds.length > 0) {
+      await googleFetch(
+        `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+        accessToken,
+        {
+          method: 'POST',
+          body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: migrationSeeds }),
+        }
+      );
+    }
+
+    if (missingSheets.length > 0 || headerUpdates.length > 0 || migrationSeeds.length > 0) {
       invalidateSpreadsheetCache(spreadsheetId);
       await writeAuditLog(accessToken, spreadsheetId, {
         actorUserId: 'SYSTEM',
         actorEmail,
         actorRole: 'SUPER_ADMIN',
-        action: 'MIGRATE_PHASE4_SCHEMA',
+        action: 'MIGRATE_PHASE5_SCHEMA',
         entityType: 'SYSTEM',
         entityId: spreadsheetId,
-        summary: `Migrasi skema Phase 4 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
+        summary: `Migrasi skema Phase 5 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
       }).catch(() => undefined);
     }
 

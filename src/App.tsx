@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Award,
+  BarChart3,
   Bell,
   Building2,
   Camera,
@@ -11,16 +13,21 @@ import {
   Database,
   FileCheck2,
   FileCode2,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
+  Gauge,
   GitBranch,
   History,
+  Layers,
   LayoutDashboard,
   LogOut,
   Menu,
   RefreshCw,
   ShieldCheck,
+  Target,
   Ticket,
+  TrendingUp,
   Users,
   Workflow,
   Wrench,
@@ -38,9 +45,15 @@ import { DocumentControlView } from './components/DocumentControlView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EvidenceManagementView } from './components/EvidenceManagementView';
 import { JobDescriptionsView } from './components/JobDescriptionsView';
+import { KpiAssignmentsView } from './components/KpiAssignmentsView';
+import { KpiMasterView } from './components/KpiMasterView';
+import { KpiRealizationsView } from './components/KpiRealizationsView';
 import { LandingPage } from './components/LandingPage';
 import { LoginScreen } from './components/LoginScreen';
 import { OrganizationView } from './components/OrganizationView';
+import { PerformanceDashboardView } from './components/PerformanceDashboardView';
+import { PerformanceReportsView } from './components/PerformanceReportsView';
+import { PerformanceReviewView } from './components/PerformanceReviewView';
 import { ProcessFlowchartView } from './components/ProcessFlowchartView';
 import { SopManagementView } from './components/SopManagementView';
 import { UsersView } from './components/UsersView';
@@ -78,6 +91,13 @@ export type NavTab =
   | 'evidence'
   | 'work_verification'
   | 'work_monitoring'
+  | 'kpi_master'
+  | 'unit_kpi'
+  | 'individual_kpi'
+  | 'kpi_realization'
+  | 'performance_dashboard'
+  | 'performance_review'
+  | 'performance_reports'
   | 'users'
   | 'setup'
   | 'audit'
@@ -99,6 +119,7 @@ type NavSectionName =
   | 'ORGANISASI & PROSES'
   | 'DOCUMENT MANAGEMENT'
   | 'WORK MANAGEMENT'
+  | 'KPI & PERFORMANCE'
   | 'SISTEM & KONTROL';
 
 const NAV_ITEMS: Array<{
@@ -130,6 +151,35 @@ const NAV_ITEMS: Array<{
     roles: ['SUPER_ADMIN', 'GA_MANAGER', 'UNIT_HEAD'],
   },
   { id: 'work_monitoring', label: 'Work Monitoring', section: 'WORK MANAGEMENT', icon: Activity },
+  { id: 'kpi_master', label: 'KPI Master', section: 'KPI & PERFORMANCE', icon: Layers },
+  {
+    id: 'unit_kpi',
+    label: 'Unit KPI',
+    section: 'KPI & PERFORMANCE',
+    icon: Target,
+    roles: ['SUPER_ADMIN', 'GA_MANAGER', 'UNIT_HEAD'],
+  },
+  { id: 'individual_kpi', label: 'Individual KPI', section: 'KPI & PERFORMANCE', icon: Award },
+  { id: 'kpi_realization', label: 'KPI Realization', section: 'KPI & PERFORMANCE', icon: TrendingUp },
+  {
+    id: 'performance_dashboard',
+    label: 'Performance Dashboard',
+    section: 'KPI & PERFORMANCE',
+    icon: BarChart3,
+  },
+  {
+    id: 'performance_review',
+    label: 'Performance Review',
+    section: 'KPI & PERFORMANCE',
+    icon: Gauge,
+    roles: ['SUPER_ADMIN', 'GA_MANAGER', 'UNIT_HEAD'],
+  },
+  {
+    id: 'performance_reports',
+    label: 'Performance Reports',
+    section: 'KPI & PERFORMANCE',
+    icon: FileSpreadsheet,
+  },
   { id: 'users', label: 'Pengguna & RBAC', section: 'SISTEM & KONTROL', icon: Users },
   { id: 'setup', label: 'Database & Drive', section: 'SISTEM & KONTROL', icon: Database, roles: ['SUPER_ADMIN', 'GA_MANAGER'] },
   { id: 'audit', label: 'Log Audit', section: 'SISTEM & KONTROL', icon: History },
@@ -146,6 +196,7 @@ const NAV_SECTIONS: NavSectionName[] = [
   'ORGANISASI & PROSES',
   'DOCUMENT MANAGEMENT',
   'WORK MANAGEMENT',
+  'KPI & PERFORMANCE',
   'SISTEM & KONTROL',
 ];
 
@@ -926,6 +977,27 @@ export default function App() {
                 setActiveTab('work_assignments');
               }}
             />
+          )}
+          {activeTab === 'kpi_master' && (
+            <KpiMasterView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'unit_kpi' && (
+            <KpiAssignmentsView level="UNIT" session={session} onToast={showToast} />
+          )}
+          {activeTab === 'individual_kpi' && (
+            <KpiAssignmentsView level="INDIVIDUAL" session={session} onToast={showToast} />
+          )}
+          {activeTab === 'kpi_realization' && (
+            <KpiRealizationsView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'performance_dashboard' && (
+            <PerformanceDashboardView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'performance_review' && (
+            <PerformanceReviewView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'performance_reports' && (
+            <PerformanceReportsView session={session} onToast={showToast} />
           )}
           {activeTab === 'users' && <UsersView session={session} onToast={showToast} />}
           {activeTab === 'setup' && (

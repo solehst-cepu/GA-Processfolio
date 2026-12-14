@@ -158,3 +158,123 @@ export function printStructuredDocument(params: {
 
   setTimeout(triggerPrint, 250);
 }
+
+function sanitizeSpreadsheetCell(raw: unknown): string {
+  const val = String(raw ?? '');
+  if (/^[=+\-@\t\r]/.test(val) && !/^-\d+(\.\d+)?$/.test(val)) {
+    return `'${val}`;
+  }
+  return val;
+}
+
+export function exportCsvFile(params: {
+  filename: string;
+  headers: string[];
+  rows: Array<Array<string | number>>;
+}): void {
+  const escapeCsv = (cell: unknown) => {
+    const safe = sanitizeSpreadsheetCell(cell).replace(/"/g, '""');
+    return `"${safe}"`;
+  };
+  const lines = [
+    params.headers.map(escapeCsv).join(','),
+    ...params.rows.map((row) => row.map(escapeCsv).join(',')),
+  ];
+  const csvContent = `\uFEFF${lines.join('\r\n')}`;
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = params.filename.endsWith('.csv') ? params.filename : `${params.filename}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function exportExcelWorkbook(params: {
+  filename: string;
+  sheetName: string;
+  title: string;
+  subtitle?: string;
+  meta: Array<{ label: string; value: string }>;
+  headers: string[];
+  rows: Array<Array<string | number>>;
+}): void {
+  const metaRows = params.meta
+    .map(
+      (m) =>
+        `<tr><td style="font-weight:700;background:#f8fafc;border:1px solid #cbd5e1;">${escapeHtml(
+          sanitizeSpreadsheetCell(m.label)
+        )}</td><td colspan="${Math.max(1, params.headers.length - 1)}" style="border:1px solid #cbd5e1;">${escapeHtml(
+          sanitizeSpreadsheetCell(m.value)
+        )}</td></tr>`
+    )
+    .join('');
+
+  const headerHtml = `<tr>${params.headers
+    .map(
+      (h) =>
+        `<th style="background:#14532d;color:#ffffff;font-weight:700;border:1px solid #14532d;padding:6px 8px;text-align:left;">${escapeHtml(
+          sanitizeSpreadsheetCell(h)
+        )}</th>`
+    )
+    .join('')}</tr>`;
+
+  const bodyHtml = params.rows
+    .map(
+      (row, idx) =>
+        `<tr>${row
+          .map((cell) => {
+            const safe = sanitizeSpreadsheetCell(cell);
+            const isNum = typeof cell === 'number' || (/^-?\d+(\.\d+)?$/.test(safe) && safe !== '');
+            const bg = idx % 2 === 1 ? '#f8fafc' : '#ffffff';
+            return `<td style="border:1px solid #cbd5e1;padding:5px 8px;background:${bg};${
+              isNum ? 'mso-number-format:"0.##";text-align:right;' : ''
+            }">${escapeHtml(safe)}</td>`;
+          })
+          .join('')}</tr>`
+    )
+    .join('');
+
+  const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head>
+<meta charset="utf-8" />
+<!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>${escapeHtml(
+    params.sheetName.slice(0, 31)
+  )}</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]-->
+</head>
+<body>
+<table>
+  <tr><td colspan="${params.headers.length}" style="font-size:14pt;font-weight:700;color:#14532d;">${escapeHtml(
+    sanitizeSpreadsheetCell(params.title)
+  )}</td></tr>
+  ${
+    params.subtitle
+      ? `<tr><td colspan="${params.headers.length}" style="font-size:10pt;color:#475569;">${escapeHtml(
+          sanitizeSpreadsheetCell(params.subtitle)
+        )}</td></tr>`
+      : ''
+  }
+  ${metaRows}
+  <tr><td colspan="${params.headers.length}"></td></tr>
+  ${headerHtml}
+  ${bodyHtml}
+</table>
+</body>
+</html>`;
+
+  const blob = new Blob([`\uFEFF${html}`], {
+    type: 'application/vnd.ms-excel;charset=utf-8;',
+  });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = params.filename.endsWith('.xls') ? params.filename : `${params.filename}.xls`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+

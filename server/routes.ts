@@ -51,6 +51,7 @@ import {
 } from './sheetsClient.ts';
 import { registerPhase3Routes } from './phase3Routes.ts';
 import { registerPhase4Routes } from './phase4Routes.ts';
+import { registerPhase5Routes } from './phase5Routes.ts';
 
 interface AuthContext {
   accessToken: string;
@@ -528,12 +529,27 @@ export function createApiRouter(): Router {
         (i) => scopedUnitIds.has(i.unit_id) && i.completion_status !== 'Completed' && i.completion_status !== 'Closed'
       ).length;
 
-      const scopedKpiReal = allKpiReal.filter((r) => scopedUnitIds.has(r.unit_id));
+      const validProdKpiReal = allKpiReal.filter((r) => {
+        if (r.is_test_data === 'true' || r.is_na === 'true') return false;
+        const vStatus = String(r.verification_status || '').trim();
+        if (vStatus) {
+          if (!['Verified', 'Approved', 'Finalized'].includes(vStatus)) return false;
+        } else if (['Draft', 'Revision Required', 'Archived', 'Nonaktif'].includes(String(r.status || ''))) {
+          return false;
+        }
+        const rawScore = r.kpi_score || r.achievement_pct;
+        if (!rawScore || rawScore === 'N/A') return false;
+        return Number.isFinite(parseFloat(rawScore));
+      });
+      const getKpiNumericScore = (r: Record<string, string>) =>
+        parseFloat(r.kpi_score || r.achievement_pct || '0') || 0;
+
+      const scopedKpiReal = validProdKpiReal.filter((r) => scopedUnitIds.has(r.unit_id));
       const avgKpi =
         scopedKpiReal.length > 0
           ? Number(
               (
-                scopedKpiReal.reduce((acc, r) => acc + (parseFloat(r.achievement_pct) || 0), 0) /
+                scopedKpiReal.reduce((acc, r) => acc + getKpiNumericScore(r), 0) /
                 scopedKpiReal.length
               ).toFixed(1)
             )
@@ -559,12 +575,12 @@ export function createApiRouter(): Router {
         const uPublishedSops = uSops.filter((s) => s.status === 'Published');
         const uWis = allWis.filter((w) => w.unit_id === u.unit_id && w.status !== 'Obsolete' && w.status !== 'Archived');
         const uDocs = allDocs.filter((d) => d.unit_id === u.unit_id && d.status !== 'Archived');
-        const uKpis = allKpiReal.filter((k) => k.unit_id === u.unit_id);
+        const uKpis = validProdKpiReal.filter((k) => k.unit_id === u.unit_id);
         const uAvgKpi =
           uKpis.length > 0
             ? Number(
                 (
-                  uKpis.reduce((sum, item) => sum + (parseFloat(item.achievement_pct) || 0), 0) /
+                  uKpis.reduce((sum, item) => sum + getKpiNumericScore(item), 0) /
                   uKpis.length
                 ).toFixed(1)
               )
@@ -605,13 +621,14 @@ export function createApiRouter(): Router {
         };
       });
 
-      // Monthly KPI Trend grouped by period_month
+      // Monthly KPI Trend grouped by period_month or period
       const monthBuckets = new Map<string, number[]>();
       for (const r of scopedKpiReal) {
-        if (!r.period_month) continue;
-        const list = monthBuckets.get(r.period_month) ?? [];
-        list.push(parseFloat(r.achievement_pct) || 0);
-        monthBuckets.set(r.period_month, list);
+        const pKey = r.period_month || r.period;
+        if (!pKey) continue;
+        const list = monthBuckets.get(pKey) ?? [];
+        list.push(getKpiNumericScore(r));
+        monthBuckets.set(pKey, list);
       }
       const monthlyTrend = Array.from(monthBuckets.entries())
         .sort(([a], [b]) => a.localeCompare(b))
@@ -2691,6 +2708,12 @@ export function createApiRouter(): Router {
   });
 
   registerPhase4Routes(router, {
+    requireGoogleAuth,
+    requireRegisteredUser,
+    sendRouteError,
+  });
+
+  registerPhase5Routes(router, {
     requireGoogleAuth,
     requireRegisteredUser,
     sendRouteError,

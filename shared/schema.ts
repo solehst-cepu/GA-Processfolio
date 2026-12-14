@@ -197,6 +197,57 @@ export const SOP_STATUSES = [
 
 export type SopStatus = (typeof SOP_STATUSES)[number];
 
+export const KPI_CATEGORIES = [
+  'Service Performance',
+  'Operational Performance',
+  'Compliance Performance',
+  'Improvement Performance',
+] as const;
+export type KpiCategory = (typeof KPI_CATEGORIES)[number];
+
+export const KPI_MEASUREMENT_TYPES = [
+  'Percentage',
+  'Numeric',
+  'Duration',
+  'Quantity',
+  'Rating',
+  'Boolean',
+] as const;
+export type KpiMeasurementType = (typeof KPI_MEASUREMENT_TYPES)[number];
+
+export const KPI_DATA_SOURCES = [
+  'Manual Input',
+  'Work Assignments',
+  'Work Logs',
+  'Work Orders',
+  'Checklist Submissions',
+  'Work Verifications',
+  'Other Approved Data Sources',
+] as const;
+export type KpiDataSource = (typeof KPI_DATA_SOURCES)[number];
+
+export const KPI_DIRECTIONS = ['Higher is Better', 'Lower is Better'] as const;
+export type KpiDirection = (typeof KPI_DIRECTIONS)[number];
+
+export const KPI_PERIOD_FREQUENCIES = [
+  'Bulanan',
+  'Kuartalan',
+  'Semesteran',
+  'Tahunan',
+] as const;
+export type KpiPeriodFrequency = (typeof KPI_PERIOD_FREQUENCIES)[number];
+
+export const KPI_REVIEW_STATUSES = [
+  'Draft',
+  'In Progress',
+  'Submitted',
+  'Under Review',
+  'Revision Required',
+  'Approved',
+  'Finalized',
+] as const;
+export type KpiReviewStatus = (typeof KPI_REVIEW_STATUSES)[number];
+
 export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
   {
     name: 'USERS',
@@ -596,7 +647,7 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
   {
     name: 'KPI_INDICATORS',
     phase: 5,
-    description: 'Indikator KPI unit dan individu beserta target, bobot, dan arah ukur.',
+    description: 'Katalog Master Indikator KPI beserta definisi, rumus, sumber data, dan relasi JD/BP/SOP.',
     headers: [
       'kpi_id',
       'unit_id',
@@ -618,12 +669,22 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+      'kpi_code',
+      'kpi_description',
+      'measurement_unit',
+      'measurement_type',
+      'formula',
+      'data_source',
+      'position_id',
+      'sop_id',
+      'rating_scale_max',
+      'zero_actual_policy',
     ],
   },
   {
     name: 'KPI_REALIZATIONS',
     phase: 5,
-    description: 'Realisasi capaian KPI bulanan dan skor tertimbang.',
+    description: 'Realisasi capaian KPI per periode, skor otomatis, bukti dukung, dan status verifikasi.',
     headers: [
       'realization_id',
       'kpi_id',
@@ -638,6 +699,24 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+      'kpi_assignment_id',
+      'user_id',
+      'period',
+      'target_snapshot',
+      'achievement_percentage',
+      'kpi_score',
+      'evidence_reference',
+      'evidence_id',
+      'data_source',
+      'submitted_by',
+      'submitted_at',
+      'verification_status',
+      'verified_by',
+      'verified_at',
+      'is_na',
+      'excluded_reason',
+      'calculation_snapshot_json',
+      'is_test_data',
     ],
   },
   {
@@ -1003,6 +1082,125 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'changed_by',
       'change_notes',
       'changed_at',
+    ],
+  },
+  {
+    name: 'KPI_ASSIGNMENTS',
+    phase: 5,
+    description: 'Penetapan KPI tingkat Unit dan Individu lengkap dengan target, bobot, batas skor, dan persetujuan.',
+    headers: [
+      'kpi_assignment_id',
+      'kpi_id',
+      'assignment_level',
+      'unit_id',
+      'user_id',
+      'position_id',
+      'job_description_id',
+      'target',
+      'weight',
+      'measurement_period',
+      'direction',
+      'max_cap_pct',
+      'minimum_standard',
+      'maximum_standard',
+      'effective_date',
+      'expiry_date',
+      'approval_status',
+      'approved_by',
+      'approved_at',
+      'revision_notes',
+      'is_test_data',
+      'created_by',
+      'created_at',
+      'updated_at',
+      'updated_by',
+    ],
+  },
+  {
+    name: 'KPI_REVIEWS',
+    phase: 5,
+    description: 'Catatan penilaian berjenjang Unit Head dan GA Manager beserta kekuatan, perbaikan, dan rekomendasi.',
+    headers: [
+      'review_id',
+      'realization_id',
+      'summary_id',
+      'assignment_level',
+      'unit_id',
+      'user_id',
+      'period',
+      'reviewer_id',
+      'review_stage',
+      'review_status',
+      'comments',
+      'strengths',
+      'improvement_areas',
+      'recommendation',
+      'reviewed_at',
+      'created_at',
+    ],
+  },
+  {
+    name: 'PERFORMANCE_SUMMARIES',
+    phase: 5,
+    description: 'Ringkasan skor akhir terhitung, kategori kinerja, normalisasi bobot, dan status finalisasi.',
+    headers: [
+      'summary_id',
+      'assignment_level',
+      'unit_id',
+      'user_id',
+      'period',
+      'total_weight',
+      'normalized_weight_json',
+      'total_score',
+      'performance_category',
+      'achieved_count',
+      'not_achieved_count',
+      'not_applicable_count',
+      'indicator_count',
+      'calculation_version',
+      'review_status',
+      'finalized_by',
+      'finalized_at',
+      'correction_notes',
+      'is_test_data',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'KPI_SCORING_CONFIG',
+    phase: 5,
+    description: 'Konfigurasi rentang skor dan kategori penilaian kinerja yang dapat disesuaikan Super Admin / GA Manager.',
+    headers: [
+      'config_id',
+      'category_name',
+      'minimum_score',
+      'maximum_score',
+      'description',
+      'color_token',
+      'is_active',
+      'created_by',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'KPI_TEMPLATES',
+    phase: 5,
+    description: 'Template rekomendasi awal indikator KPI per unit dan jabatan sebelum ditetapkan GA Manager.',
+    headers: [
+      'template_id',
+      'template_name',
+      'unit_id',
+      'position_id',
+      'kpi_id',
+      'default_target',
+      'default_weight',
+      'measurement_period',
+      'description',
+      'is_active',
+      'created_by',
+      'created_at',
+      'updated_at',
     ],
   },
 ];
@@ -1929,5 +2127,343 @@ export interface WorkMonitoringDashboardPayload {
   overdue_works: WorkAssignmentRecord[];
   notifications: WorkNotificationItem[];
 }
+
+// ==========================================
+// PHASE 5 KPI & PERFORMANCE INTERFACES
+// ==========================================
+
+export interface KpiIndicatorRecord {
+  kpi_id: string;
+  kpi_code: string;
+  indicator_name: string;
+  kpi_description: string;
+  definition: string;
+  category: string;
+  measurement_unit: string;
+  unit_measure: string;
+  measurement_type: string;
+  formula: string;
+  data_source: string;
+  direction: string;
+  target_value: string;
+  weight_pct: string;
+  frequency: string;
+  measurement_method: string;
+  unit_id: string;
+  position_id: string;
+  jd_id: string;
+  process_id: string;
+  sop_id: string;
+  pic_user_id: string;
+  max_cap_pct: string;
+  rating_scale_max: string;
+  zero_actual_policy: string;
+  status: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface KpiAssignmentRecord {
+  kpi_assignment_id: string;
+  kpi_id: string;
+  assignment_level: 'UNIT' | 'INDIVIDUAL' | string;
+  unit_id: string;
+  user_id: string;
+  position_id: string;
+  job_description_id: string;
+  target: string;
+  weight: string;
+  measurement_period: string;
+  direction: string;
+  max_cap_pct: string;
+  minimum_standard: string;
+  maximum_standard: string;
+  effective_date: string;
+  expiry_date: string;
+  approval_status: string;
+  approved_by: string;
+  approved_at: string;
+  revision_notes: string;
+  is_test_data: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface KpiRealizationRecord {
+  realization_id: string;
+  kpi_assignment_id: string;
+  kpi_id: string;
+  unit_id: string;
+  user_id: string;
+  period: string;
+  period_month: string;
+  target_snapshot: string;
+  actual_value: string;
+  achievement_percentage: string;
+  achievement_pct: string;
+  kpi_score: string;
+  weighted_score: string;
+  evidence_reference: string;
+  evidence_id: string;
+  data_source: string;
+  notes: string;
+  submitted_by: string;
+  submitted_at: string;
+  verification_status: string;
+  status: string;
+  verified_by: string;
+  verified_at: string;
+  is_na: string;
+  excluded_reason: string;
+  calculation_snapshot_json: string;
+  is_test_data: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface KpiReviewRecord {
+  review_id: string;
+  realization_id: string;
+  summary_id: string;
+  assignment_level: string;
+  unit_id: string;
+  user_id: string;
+  period: string;
+  reviewer_id: string;
+  review_stage: string;
+  review_status: string;
+  comments: string;
+  strengths: string;
+  improvement_areas: string;
+  recommendation: string;
+  reviewed_at: string;
+  created_at: string;
+}
+
+export interface PerformanceSummaryRecord {
+  summary_id: string;
+  assignment_level: 'UNIT' | 'INDIVIDUAL' | string;
+  unit_id: string;
+  user_id: string;
+  period: string;
+  total_weight: string;
+  normalized_weight_json: string;
+  total_score: string;
+  performance_category: string;
+  achieved_count: string;
+  not_achieved_count: string;
+  not_applicable_count: string;
+  indicator_count: string;
+  calculation_version: string;
+  review_status: string;
+  finalized_by: string;
+  finalized_at: string;
+  correction_notes: string;
+  is_test_data: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KpiScoringConfigRecord {
+  config_id: string;
+  category_name: string;
+  minimum_score: string;
+  maximum_score: string;
+  description: string;
+  color_token: string;
+  is_active: string;
+  created_by: string;
+  updated_at: string;
+}
+
+export interface KpiTemplateRecord {
+  template_id: string;
+  template_name: string;
+  unit_id: string;
+  position_id: string;
+  kpi_id: string;
+  default_target: string;
+  default_weight: string;
+  measurement_period: string;
+  description: string;
+  is_active: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KpiPackageSummaryPayload {
+  assignment_level: 'UNIT' | 'INDIVIDUAL';
+  unit_id: string;
+  user_id: string;
+  period: string;
+  total_assigned_weight: number;
+  active_weight_sum: number;
+  weight_valid: boolean;
+  weight_warning: string | null;
+  total_score: number;
+  performance_category: string;
+  color_token: string;
+  achieved_count: number;
+  not_achieved_count: number;
+  not_applicable_count: number;
+  indicator_count: number;
+  avg_achievement_pct: number;
+  normalization_notes: Array<{
+    kpi_assignment_id: string;
+    kpi_id: string;
+    kpi_name: string;
+    original_weight: number;
+    effective_weight: number;
+    is_na: boolean;
+    kpi_score: number | null;
+    weighted_score: number;
+  }>;
+  summary_record: PerformanceSummaryRecord | null;
+}
+
+export interface UnitPerformanceDashboardPayload {
+  role: RoleCode;
+  period: string;
+  period_mode: 'month' | 'quarter' | 'semester' | 'year' | 'all';
+  generated_at: string;
+  overall: {
+    avg_unit_score: number;
+    total_units: number;
+    total_kpis: number;
+    achieved_kpis: number;
+    not_achieved_kpis: number;
+    na_kpis: number;
+    target_achievement_pct: number;
+    operational_compliance_pct: number | null;
+    work_completion_pct: number | null;
+    service_performance_score: number | null;
+    improvement_performance_score: number | null;
+  };
+  unit_cards: Array<{
+    unit_id: string;
+    unit_code: string;
+    unit_name: string;
+    total_score: number;
+    performance_category: string;
+    color_token: string;
+    target_achievement_pct: number;
+    kpi_count: number;
+    achieved_count: number;
+    not_achieved_count: number;
+    na_count: number;
+    total_weight: number;
+    weight_valid: boolean;
+    operational_compliance_pct: number | null;
+    work_completion_pct: number | null;
+    service_performance_score: number | null;
+    improvement_performance_score: number | null;
+    review_status: string;
+  }>;
+  charts: {
+    unit_comparison: Array<{
+      unit_id: string;
+      unit_code: string;
+      unit_name: string;
+      score: number;
+      category: string;
+    }>;
+    monthly_trend: Array<{
+      period: string;
+      score: number;
+      target: number;
+    }>;
+    target_vs_actual: Array<{
+      kpi_code: string;
+      kpi_name: string;
+      unit_code: string;
+      target: number;
+      actual: number;
+      achievement_pct: number | null;
+      kpi_score: number | null;
+      direction: string;
+      status_band: 'achieved' | 'warning' | 'missed' | 'na';
+    }>;
+    top_kpis: Array<{
+      kpi_code: string;
+      kpi_name: string;
+      unit_name: string;
+      kpi_score: number;
+      achievement_pct: number;
+    }>;
+    underperforming_kpis: Array<{
+      kpi_code: string;
+      kpi_name: string;
+      unit_name: string;
+      kpi_score: number;
+      target: number;
+      actual: number;
+    }>;
+    category_distribution: Array<{
+      category_name: string;
+      count: number;
+      color_token: string;
+    }>;
+  };
+}
+
+export interface IndividualPerformanceDashboardPayload {
+  role: RoleCode;
+  period: string;
+  generated_at: string;
+  profiles: Array<{
+    user_id: string;
+    full_name: string;
+    email: string;
+    unit_id: string;
+    unit_name: string;
+    position_id: string;
+    position_name: string;
+    jd_id: string;
+    period: string;
+    total_weight: number;
+    weight_valid: boolean;
+    total_score: number;
+    performance_category: string;
+    color_token: string;
+    achieved_count: number;
+    not_achieved_count: number;
+    not_applicable_count: number;
+    indicator_count: number;
+    review_status: string;
+    summary_id: string;
+    items: Array<{
+      kpi_assignment_id: string;
+      kpi_id: string;
+      kpi_code: string;
+      kpi_name: string;
+      category: string;
+      measurement_type: string;
+      measurement_unit: string;
+      direction: string;
+      target: string;
+      weight: number;
+      effective_weight: number;
+      actual_value: string;
+      achievement_percentage: string;
+      kpi_score: string;
+      weighted_score: string;
+      is_na: boolean;
+      verification_status: string;
+      evidence_reference: string;
+      evidence_id: string;
+      realization_id: string;
+      status_band: 'achieved' | 'warning' | 'missed' | 'na';
+    }>;
+    reviews: KpiReviewRecord[];
+  }>;
+}
+
 
 
