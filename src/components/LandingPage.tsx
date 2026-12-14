@@ -31,6 +31,8 @@ import {
   type PublicPortalSummary,
 } from '../../shared/schema';
 import { api } from '../lib/api';
+import { GaManagerCvSection } from './GaManagerCvSection';
+import { OrgStructureLandingSection } from './OrgStructureLandingSection';
 
 interface LandingPageProps {
   onNavigateLogin: () => void;
@@ -342,16 +344,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               Home
             </a>
             <a
-              href="#about"
-              onClick={(e) => {
-                e.preventDefault();
-                scrollToSection('about');
-              }}
-              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              About
-            </a>
-            <a
               href="#ga-units"
               onClick={(e) => {
                 e.preventDefault();
@@ -362,14 +354,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               GA Units
             </a>
             <a
-              href="#features"
+              href="#ga-manager"
               onClick={(e) => {
                 e.preventDefault();
-                scrollToSection('features');
+                scrollToSection('ga-manager');
               }}
               className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
-              Features
+              GA Manager
+            </a>
+            <a
+              href="#org-structure"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('org-structure');
+              }}
+              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Struktur
             </a>
             <a
               href="#contact"
@@ -408,9 +410,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             <div className="flex flex-col space-y-1">
               {[
                 { label: 'Home', id: 'home' },
-                { label: 'About', id: 'about' },
                 { label: 'GA Units', id: 'ga-units' },
-                { label: 'Features', id: 'features' },
+                { label: 'GA Manager', id: 'ga-manager' },
+                { label: 'Struktur', id: 'org-structure' },
                 { label: 'Contact', id: 'contact' },
               ].map((link) => (
                 <button
@@ -1022,7 +1024,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
           </div>
         </section>
 
-        {/* 10. Call To Action + Contact Section */}
+        {/* 10. GA Manager Curriculum Vitae */}
+        <GaManagerCvSection />
+
+        {/* 11. Struktur Organisasi General Affairs 2026-2027 */}
+        <OrgStructureLandingSection />
+
+        {/* 12. Call To Action + Contact Section */}
         <section id="contact" className="bg-white py-16 lg:py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
@@ -1158,7 +1166,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
         </section>
       </main>
 
-      {/* 11. Footer */}
+      {/* 13. Footer */}
       <footer className="border-t border-slate-200 bg-[#F4F6F5]">
         <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
           <div>
