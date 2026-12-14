@@ -183,6 +183,8 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: createUser(caller, payload) });
       case 'updateUser':
         return jsonResponse_({ ok: true, data: updateUser(caller, payload) });
+      case 'deleteUser':
+        return jsonResponse_({ ok: true, data: deleteUser(caller, payload) });
       case 'getUnits':
         return jsonResponse_({ ok: true, data: getUnits(caller) });
       case 'getOrganizationStructure':
@@ -478,13 +480,149 @@ function createUser(caller, payload) {
   return record;
 }
 
+function deleteRowsByField_(sheetName, fieldName, matchValue) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName(sheetName);
+    if (!sheet) return 0;
+    var values = sheet.getDataRange().getValues();
+    if (values.length <= 1) return 0;
+    var headers = values[0];
+    var colIdx = headers.indexOf(fieldName);
+    if (colIdx === -1) return 0;
+    var deleted = 0;
+    for (var r = values.length - 1; r >= 1; r--) {
+      if (String(values[r][colIdx]).trim() === String(matchValue).trim()) {
+        sheet.deleteRow(r + 1);
+        deleted++;
+      }
+    }
+    if (deleted > 0) {
+      CacheService.getScriptCache().remove('SHEET_' + sheetName);
+    }
+    return deleted;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function updateUser(caller, payload) {
-  if (caller.role !== 'SUPER_ADMIN') throw new Error('Hanya Super Admin yang berhak.');
-  payload.updated_at = new Date().toISOString();
-  payload.updated_by = caller.email;
-  var updated = updateObjectById_('USERS', 'user_id', payload.user_id, payload);
-  writeAudit_(caller, 'UPDATE_USER', 'USER', payload.user_id, updated.unit_id, 'Ubah pengguna ' + payload.user_id);
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'UNIT_HEAD') {
+    throw new Error('Anda tidak memiliki hak untuk mengubah data pengguna.');
+  }
+  var targetId = String(payload.user_id || '').trim();
+  if (!targetId) throw new Error('User ID wajib diisi.');
+
+  var allUsers = readSheetAsObjects_('USERS');
+  var target = null;
+  for (var i = 0; i < allUsers.length; i++) {
+    if (allUsers[i].user_id === targetId) {
+      target = allUsers[i];
+      break;
+    }
+  }
+  if (!target) throw new Error('Pengguna tidak ditemukan.');
+
+  if (caller.role === 'UNIT_HEAD' && (target.unit_id !== caller.unitId || target.role_code !== 'STAFF')) {
+    throw new Error('Unit Head hanya dapat mengelola staf di unitnya sendiri.');
+  }
+
+  var isSelf = targetId === caller.user.user_id;
+  var patch = {
+    updated_at: new Date().toISOString(),
+    updated_by: caller.email,
+  };
+
+  if (payload.full_name !== undefined) {
+    var cleanName = String(payload.full_name || '').trim();
+    if (!cleanName) throw new Error('Nama lengkap wajib diisi.');
+    patch.full_name = cleanName;
+  }
+  if (payload.phone !== undefined) patch.phone = String(payload.phone || '').trim();
+  if (payload.position_id !== undefined) patch.position_id = String(payload.position_id || '').trim();
+  if (payload.status !== undefined) {
+    var s = String(payload.status || '').trim();
+    if (['Aktif', 'Nonaktif', 'Archived'].indexOf(s) === -1) throw new Error('Status akun tidak valid.');
+    if (isSelf && s !== 'Aktif') throw new Error('Tidak dapat menonaktifkan akun sendiri.');
+    patch.status = s;
+  }
+
+  if (caller.role === 'SUPER_ADMIN') {
+    if (payload.email !== undefined) {
+      var nextEmail = String(payload.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) throw new Error('Format email tidak valid.');
+      if (isSelf && nextEmail !== String(target.email || '').trim().toLowerCase()) {
+        throw new Error('Tidak dapat mengubah email akun sendiri.');
+      }
+      for (var j = 0; j < allUsers.length; j++) {
+        if (allUsers[j].user_id !== targetId && String(allUsers[j].email || '').trim().toLowerCase() === nextEmail) {
+          throw new Error('Email ' + nextEmail + ' sudah digunakan akun lain.');
+        }
+      }
+      patch.email = nextEmail;
+    }
+    if (payload.unit_id !== undefined) patch.unit_id = String(payload.unit_id || '').trim();
+    if (payload.role_code !== undefined) {
+      var rc = String(payload.role_code || '').trim();
+      var roles = readSheetAsObjects_('ROLES', true);
+      var rObj = null;
+      for (var k = 0; k < roles.length; k++) {
+        if (roles[k].role_code === rc) {
+          rObj = roles[k];
+          break;
+        }
+      }
+      if (!rObj) throw new Error('Role ' + rc + ' tidak valid.');
+      if (isSelf && rc !== 'SUPER_ADMIN') throw new Error('Tidak dapat menurunkan role akun sendiri.');
+      patch.role_code = rObj.role_code;
+      patch.role_id = rObj.role_id;
+    }
+  }
+
+  var updated = updateObjectById_('USERS', 'user_id', targetId, patch);
+  writeAudit_(caller, patch.status === 'Archived' ? 'ARCHIVE_USER' : 'UPDATE_USER', 'USER', targetId, updated.unit_id, 'Ubah pengguna ' + updated.email);
   return updated;
+}
+
+function deleteUser(caller, payload) {
+  if (caller.role !== 'SUPER_ADMIN') throw new Error('Hanya Super Admin yang berhak menghapus akun pengguna.');
+  var targetId = String(payload.user_id || '').trim();
+  if (!targetId) throw new Error('User ID wajib diisi.');
+  if (targetId === caller.user.user_id) throw new Error('Tidak dapat menghapus akun sendiri.');
+
+  var allUsers = readSheetAsObjects_('USERS');
+  var target = null;
+  var otherSuperAdmins = 0;
+  for (var i = 0; i < allUsers.length; i++) {
+    if (allUsers[i].user_id === targetId) {
+      target = allUsers[i];
+    } else if (allUsers[i].role_code === 'SUPER_ADMIN' && allUsers[i].status === 'Aktif') {
+      otherSuperAdmins++;
+    }
+  }
+  if (!target) throw new Error('Pengguna tidak ditemukan.');
+  if (target.role_code === 'SUPER_ADMIN' && otherSuperAdmins === 0) {
+    throw new Error('Minimal harus terdapat satu akun Super Admin aktif.');
+  }
+
+  deleteRowsByField_('USERS', 'user_id', targetId);
+  deleteRowsByField_('EMPLOYEE_ASSIGNMENTS', 'user_id', targetId);
+
+  var units = readSheetAsObjects_('UNITS', true);
+  for (var u = 0; u < units.length; u++) {
+    if (units[u].head_user_id === targetId) {
+      updateObjectById_('UNITS', 'unit_id', units[u].unit_id, {
+        head_user_id: '',
+        updated_at: new Date().toISOString(),
+        updated_by: caller.email,
+      });
+    }
+  }
+
+  writeAudit_(caller, 'DELETE_USER', 'USER', targetId, target.unit_id, 'Hapus permanen pengguna ' + target.full_name + ' (' + target.email + ')');
+  return { ok: true, user_id: targetId };
 }
 
 function getUnits(caller) {

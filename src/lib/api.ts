@@ -229,6 +229,7 @@ export const api = {
   updateUser: (
     userId: string,
     payload: Partial<{
+      email: string;
       full_name: string;
       role_code: string;
       unit_id: string;
@@ -240,6 +241,11 @@ export const api = {
     apiRequest<{ user: UserRecord }>(`/api/users/${encodeURIComponent(userId)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+
+  deleteUser: (userId: string) =>
+    apiRequest<{ ok: boolean; user_id: string }>(`/api/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
     }),
 
   getUnits: () => apiRequest<{ units: UnitRecord[] }>('/api/units'),

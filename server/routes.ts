@@ -852,7 +852,7 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const targetUserId = req.params.userId;
+      const targetUserId = String(req.params.userId ?? '').trim();
       const [allUsers, roles] = await Promise.all([
         readSheetObjects<UserRecord>(ctx.accessToken, ctx.spreadsheetId!, 'USERS', false),
         readSheetObjects<RoleRecord>(ctx.accessToken, ctx.spreadsheetId!, 'ROLES', true),
@@ -871,30 +871,78 @@ export function createApiRouter(): Router {
         }
       }
 
+      const isEditingSelf = targetUserId === ctx.userRecord!.user_id;
+
       const patch: Record<string, unknown> = {
         updated_at: new Date().toISOString(),
         updated_by: ctx.identity.email,
       };
 
-      if (req.body?.full_name !== undefined) patch.full_name = String(req.body.full_name).trim();
+      if (req.body?.full_name !== undefined) {
+        const cleanName = String(req.body.full_name).trim();
+        if (!cleanName) {
+          res.status(400).json({ error: 'Nama lengkap wajib diisi.' });
+          return;
+        }
+        patch.full_name = cleanName;
+      }
       if (req.body?.phone !== undefined) patch.phone = String(req.body.phone).trim();
       if (req.body?.position_id !== undefined) patch.position_id = String(req.body.position_id).trim();
       if (req.body?.status !== undefined) {
-        const s = String(req.body.status);
-        if (['Aktif', 'Nonaktif', 'Archived'].includes(s)) {
-          patch.status = s;
+        const s = String(req.body.status).trim();
+        if (!['Aktif', 'Nonaktif', 'Archived'].includes(s)) {
+          res.status(400).json({ error: 'Status akun tidak valid.' });
+          return;
         }
+        if (isEditingSelf && s !== 'Aktif') {
+          res.status(400).json({
+            error: 'Tidak dapat menonaktifkan atau mengarsipkan akun sendiri yang sedang digunakan.',
+          });
+          return;
+        }
+        patch.status = s;
       }
 
       if (ctx.role === 'SUPER_ADMIN') {
+        if (req.body?.email !== undefined) {
+          const nextEmail = String(req.body.email).trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail)) {
+            res.status(400).json({ error: 'Format email tidak valid.' });
+            return;
+          }
+          if (isEditingSelf && nextEmail !== target.email.trim().toLowerCase()) {
+            res.status(400).json({
+              error: 'Tidak dapat mengubah email akun sendiri yang sedang digunakan untuk login.',
+            });
+            return;
+          }
+          if (
+            allUsers.some(
+              (u) => u.user_id !== targetUserId && u.email.trim().toLowerCase() === nextEmail
+            )
+          ) {
+            res.status(409).json({ error: `Email ${nextEmail} sudah digunakan oleh akun lain.` });
+            return;
+          }
+          patch.email = nextEmail;
+        }
+
         if (req.body?.unit_id !== undefined) patch.unit_id = String(req.body.unit_id).trim();
         if (req.body?.role_code !== undefined) {
-          const rc = String(req.body.role_code) as RoleCode;
+          const rc = String(req.body.role_code).trim() as RoleCode;
           const rObj = roles.find((r) => r.role_code === rc);
-          if (rObj) {
-            patch.role_code = rObj.role_code;
-            patch.role_id = rObj.role_id;
+          if (!rObj) {
+            res.status(400).json({ error: `Role ${rc} tidak valid.` });
+            return;
           }
+          if (isEditingSelf && rObj.role_code !== 'SUPER_ADMIN') {
+            res.status(400).json({
+              error: 'Tidak dapat menurunkan role Super Admin milik akun sendiri.',
+            });
+            return;
+          }
+          patch.role_code = rObj.role_code;
+          patch.role_id = rObj.role_id;
         }
       }
 
@@ -922,6 +970,104 @@ export function createApiRouter(): Router {
       res.json({ user: updated });
     } catch (err) {
       sendRouteError(res, err, 'Gagal memperbarui pengguna.');
+    }
+  });
+
+  router.delete('/users/:userId', requireGoogleAuth, requireRegisteredUser, async (req, res) => {
+    try {
+      const ctx = req.authCtx!;
+      if (ctx.role !== 'SUPER_ADMIN') {
+        res.status(403).json({ error: 'Hanya Super Admin yang berhak menghapus akun pengguna.' });
+        return;
+      }
+
+      const targetUserId = String(req.params.userId ?? '').trim();
+      if (!targetUserId) {
+        res.status(400).json({ error: 'User ID tidak valid.' });
+        return;
+      }
+
+      if (targetUserId === ctx.userRecord!.user_id) {
+        res.status(400).json({
+          error: 'Tidak dapat menghapus akun Anda sendiri yang sedang digunakan.',
+        });
+        return;
+      }
+
+      const [allUsers, allUnits] = await Promise.all([
+        readSheetObjects<UserRecord>(ctx.accessToken, ctx.spreadsheetId!, 'USERS', false),
+        readSheetObjects<UnitRecord>(ctx.accessToken, ctx.spreadsheetId!, 'UNITS', true),
+      ]);
+
+      const target = allUsers.find((u) => u.user_id === targetUserId);
+      if (!target) {
+        res.status(404).json({ error: 'Pengguna tidak ditemukan.' });
+        return;
+      }
+
+      const otherActiveSuperAdmins = allUsers.filter(
+        (u) => u.user_id !== targetUserId && u.role_code === 'SUPER_ADMIN' && u.status === 'Aktif'
+      );
+      if (target.role_code === 'SUPER_ADMIN' && otherActiveSuperAdmins.length === 0) {
+        res.status(400).json({
+          error: 'Minimal harus terdapat satu akun Super Admin aktif di sistem.',
+        });
+        return;
+      }
+
+      await replaceRowsByField(
+        ctx.accessToken,
+        ctx.spreadsheetId!,
+        'USERS',
+        'user_id',
+        targetUserId,
+        []
+      );
+
+      await replaceRowsByField(
+        ctx.accessToken,
+        ctx.spreadsheetId!,
+        'EMPLOYEE_ASSIGNMENTS',
+        'user_id',
+        targetUserId,
+        []
+      );
+
+      const affectedUnits = allUnits.filter((u) => u.head_user_id === targetUserId);
+      for (const unit of affectedUnits) {
+        await updateSheetRowById(
+          ctx.accessToken,
+          ctx.spreadsheetId!,
+          'UNITS',
+          'unit_id',
+          unit.unit_id,
+          {
+            head_user_id: '',
+            updated_at: new Date().toISOString(),
+            updated_by: ctx.identity.email,
+          }
+        );
+      }
+
+      await writeAuditLog(ctx.accessToken, ctx.spreadsheetId!, {
+        actorUserId: ctx.userRecord!.user_id,
+        actorEmail: ctx.identity.email,
+        actorRole: ctx.role!,
+        action: 'DELETE_USER',
+        entityType: 'USER',
+        entityId: targetUserId,
+        unitId: target.unit_id,
+        summary: `Menghapus permanen akun ${target.full_name} (${target.email})`,
+        details: {
+          deleted_email: target.email,
+          deleted_role: target.role_code,
+          deleted_unit_id: target.unit_id,
+        },
+      });
+
+      res.json({ ok: true, user_id: targetUserId });
+    } catch (err) {
+      sendRouteError(res, err, 'Gagal menghapus akun pengguna.');
     }
   });
 
