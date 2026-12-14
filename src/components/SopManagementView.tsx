@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -254,10 +254,20 @@ export const SopManagementView: React.FC<SopManagementViewProps> = ({
     }
   }, [initialSelectedSopId, openDetail]);
 
+  const handledCreateForProcessRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (initialCreateForProcessId && processes.length > 0) {
+    if (!initialCreateForProcessId) {
+      handledCreateForProcessRef.current = null;
+      return;
+    }
+    if (
+      handledCreateForProcessRef.current !== initialCreateForProcessId &&
+      processes.length > 0
+    ) {
       const bp = processes.find((p) => p.process_id === initialCreateForProcessId);
       if (bp) {
+        handledCreateForProcessRef.current = initialCreateForProcessId;
         setEditingSopId(null);
         setSopForm({
           ...EMPTY_SOP_FORM,
@@ -316,11 +326,11 @@ export const SopManagementView: React.FC<SopManagementViewProps> = ({
   }, [sops, unitFilter, statusFilter, dateFrom, dateTo, searchQuery, sortField, sortDir, processMap, unitMap]);
 
   const totalPages = Math.max(1, Math.ceil(filteredSortedSops.length / pageSize));
+  const safePage = Math.min(page, totalPages);
   const paginatedSops = useMemo(() => {
-    const safePage = Math.min(page, totalPages);
     const start = (safePage - 1) * pageSize;
     return filteredSortedSops.slice(start, start + pageSize);
-  }, [filteredSortedSops, page, totalPages]);
+  }, [filteredSortedSops, safePage, totalPages]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -901,25 +911,25 @@ export const SopManagementView: React.FC<SopManagementViewProps> = ({
         {filteredSortedSops.length > pageSize && (
           <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-4 text-xs text-slate-600">
             <span className="tabular-nums">
-              Menampilkan {(page - 1) * pageSize + 1}–
-              {Math.min(page * pageSize, filteredSortedSops.length)} dari {filteredSortedSops.length} SOP
+              Menampilkan {(safePage - 1) * pageSize + 1}–
+              {Math.min(safePage * pageSize, filteredSortedSops.length)} dari {filteredSortedSops.length} SOP
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={safePage <= 1}
+                onClick={() => setPage(Math.max(1, safePage - 1))}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium hover:bg-slate-50 disabled:opacity-40"
               >
                 Sebelumnya
               </button>
               <span className="font-mono tabular-nums">
-                {page} / {totalPages}
+                {safePage} / {totalPages}
               </span>
               <button
                 type="button"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage >= totalPages}
+                onClick={() => setPage(Math.min(totalPages, safePage + 1))}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 font-medium hover:bg-slate-50 disabled:opacity-40"
               >
                 Berikutnya

@@ -1,7 +1,7 @@
 /**
- * LAZUARDI GA PROCESSFOLIO — Google Sheets 25-Worksheet Initializer (Phase 1, 2 & 3)
+ * LAZUARDI GA PROCESSFOLIO — Google Sheets 34-Worksheet Initializer (Phase 1, 2, 3 & 4)
  * Jalankan fungsi initDatabase() di Google Apps Script Editor.
- * Bersifat idempoten & non-destruktif: menambahkan worksheet baru serta kolom Phase 2 & 3 yang belum ada.
+ * Bersifat idempoten & non-destruktif: menambahkan worksheet baru serta kolom Phase 2, 3 & 4 yang belum ada.
  */
 
 function initDatabase() {
@@ -24,14 +24,23 @@ function initDatabase() {
     { name: 'DOCUMENT_SETTINGS', headers: ['setting_id','setting_key','setting_value','description','updated_at','updated_by'] },
     { name: 'KPI_INDICATORS', headers: ['kpi_id','unit_id','process_id','jd_id','indicator_name','definition','category','direction','target_value','unit_measure','weight_pct','frequency','measurement_method','pic_user_id','max_cap_pct','status','created_at','created_by','updated_at','updated_by'] },
     { name: 'KPI_REALIZATIONS', headers: ['realization_id','kpi_id','unit_id','period_month','actual_value','achievement_pct','weighted_score','notes','status','created_at','created_by','updated_at','updated_by'] },
-    { name: 'WORK_LOGS', headers: ['work_log_id','unit_id','process_id','sop_id','staff_user_id','work_date','title','checklist_json','result_summary','issues','status','verified_by','verified_at','verifier_notes','created_at','created_by','updated_at','updated_by'] },
-    { name: 'EVIDENCE', headers: ['evidence_id','work_log_id','unit_id','file_name','drive_file_id','drive_url','mime_type','uploaded_by','status','created_at','created_by','updated_at','updated_by'] },
+    { name: 'WORK_LOGS', headers: ['work_log_id','unit_id','process_id','sop_id','staff_user_id','work_date','title','checklist_json','result_summary','issues','status','verified_by','verified_at','verifier_notes','created_at','created_by','updated_at','updated_by','work_id','work_order_id','user_id','work_type','start_time','end_time','duration_minutes','activity_description','result','obstacles','follow_up','evidence_id','submitted_at'] },
+    { name: 'EVIDENCE', headers: ['evidence_id','work_log_id','unit_id','file_name','drive_file_id','drive_url','mime_type','uploaded_by','status','created_at','created_by','updated_at','updated_by','work_id','work_order_id','checklist_submission_id','evidence_type','file_size','drive_file_url','description','uploaded_at'] },
     { name: 'EVALUATIONS', headers: ['evaluation_id','unit_id','period_month','process_effectiveness','sop_compliance_pct','kpi_score_pct','findings','risks','service_quality','evaluator_user_id','status','created_at','created_by','updated_at','updated_by'] },
     { name: 'IMPROVEMENT_ACTIONS', headers: ['action_id','evaluation_id','unit_id','finding','root_cause','corrective_action','preventive_action','pic_user_id','due_date','completion_status','evidence_drive_url','status','created_at','created_by','updated_at','updated_by'] },
     { name: 'AUDIT_LOGS', headers: ['log_id','timestamp','actor_user_id','actor_email','actor_role','action','entity_type','entity_id','unit_id','summary','details_json'] },
     { name: 'EMPLOYEE_ASSIGNMENTS', headers: ['assignment_id','user_id','position_id','unit_id','assignment_type','is_primary','start_date','end_date','notes','status','created_at','created_by','updated_at','updated_by'] },
     { name: 'PROCESS_FLOWCHARTS', headers: ['flowchart_id','process_id','unit_id','nodes_json','edges_json','viewport_json','version','status','created_at','created_by','updated_at','updated_by'] },
-    { name: 'PROCESS_STAKEHOLDERS', headers: ['stakeholder_id','process_id','unit_id','stakeholder_name','stakeholder_role','interaction_type','status','created_at','created_by','updated_at','updated_by'] }
+    { name: 'PROCESS_STAKEHOLDERS', headers: ['stakeholder_id','process_id','unit_id','stakeholder_name','stakeholder_role','interaction_type','status','created_at','created_by','updated_at','updated_by'] },
+    { name: 'WORK_ASSIGNMENTS', headers: ['work_id','work_number','title','description','unit_id','business_process_id','sop_id','ik_id','work_category','priority','start_date','due_date','responsible_user_id','assigned_by','target_result','notes','status','created_at','updated_at'] },
+    { name: 'WORK_ASSIGNMENT_MEMBERS', headers: ['assignment_member_id','work_id','user_id','member_role','assigned_at','status'] },
+    { name: 'WORK_ORDERS', headers: ['work_order_id','ticket_number','report_date','reporter_id','unit_id','location','issue_category','description','initial_evidence_id','priority','assigned_user_id','target_date','status','resolution_notes','after_evidence_id','pending_reason','follow_up_notes','completion_date','created_at','updated_at'] },
+    { name: 'CHECKLIST_TEMPLATES', headers: ['template_id','title','unit_id','sop_id','frequency','assigned_user_id','scheduled_info','description','is_active','created_by','created_at','updated_at'] },
+    { name: 'CHECKLIST_ITEMS', headers: ['item_id','template_id','item_name','description','expected_standard','answer_type','is_required','sequence_number','created_at','updated_at'] },
+    { name: 'CHECKLIST_SUBMISSIONS', headers: ['submission_id','template_id','work_id','user_id','unit_id','scheduled_date','submitted_at','compliance_percentage','total_items','compliant_count','non_compliant_count','na_count','needs_action','status','verified_by','verified_at','verifier_notes','created_at','updated_at'] },
+    { name: 'CHECKLIST_RESPONSES', headers: ['response_id','submission_id','item_id','answer_value','numeric_value','text_value','notes','evidence_id','follow_up_work_order_id','needs_action','created_at','updated_at'] },
+    { name: 'WORK_VERIFICATIONS', headers: ['verification_id','work_id','verifier_id','verification_date','result','notes','required_correction','status','created_at'] },
+    { name: 'WORK_STATUS_HISTORY', headers: ['history_id','entity_type','entity_id','previous_status','new_status','changed_by','change_notes','changed_at'] }
   ];
 
   var files = DriveApp.getFilesByName(SPREADSHEET_NAME);
@@ -71,6 +80,6 @@ function initDatabase() {
     ss.deleteSheet(defaultSheet);
   }
 
-  Logger.log('Database siap (25 worksheet): ' + ss.getUrl());
+  Logger.log('Database siap (34 worksheet): ' + ss.getUrl());
   return ss.getId();
 }

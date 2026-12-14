@@ -1,8 +1,8 @@
 /**
- * LAZUARDI GA PROCESSFOLIO — Google Drive Folder Structure Initializer (Phase 1–3)
+ * LAZUARDI GA PROCESSFOLIO — Google Drive Folder Structure Initializer (Phase 1–4)
  * Membuat folder root LAZUARDI_GA_PROCESSFOLIO, 7 folder unit kerja,
- * serta 5 subfolder terstruktur (SOP, WORK_INSTRUCTIONS, FORMS, SUPPORTING_DOCUMENTS, ARCHIVED)
- * di dalam masing-masing folder unit (idempoten, mengecek keberadaan folder sebelum membuat).
+ * 5 subfolder terstruktur (SOP, WORK_INSTRUCTIONS, FORMS, SUPPORTING_DOCUMENTS, ARCHIVED),
+ * serta folder WORK_EVIDENCE/<UNIT>/ untuk bukti pekerjaan Phase 4.
  */
 
 function initDriveFolders() {
@@ -26,7 +26,7 @@ function initDriveFolders() {
 
   var iter = DriveApp.getFoldersByName(ROOT_NAME);
   var root = iter.hasNext() ? iter.next() : DriveApp.createFolder(ROOT_NAME);
-  var result = { rootId: root.getId(), folders: {}, subfolders: {} };
+  var result = { rootId: root.getId(), folders: {}, subfolders: {}, workEvidenceRootId: '', workEvidenceUnits: {} };
 
   UNIT_FOLDERS.forEach(function (name) {
     var subIter = root.getFoldersByName(name);
@@ -41,7 +41,18 @@ function initDriveFolders() {
     });
   });
 
+  var weIter = root.getFoldersByName('WORK_EVIDENCE');
+  var weRoot = weIter.hasNext() ? weIter.next() : root.createFolder('WORK_EVIDENCE');
+  result.workEvidenceRootId = weRoot.getId();
+
+  UNIT_FOLDERS.forEach(function (name) {
+    var evUnitIter = weRoot.getFoldersByName(name);
+    var evUnitFolder = evUnitIter.hasNext() ? evUnitIter.next() : weRoot.createFolder(name);
+    result.workEvidenceUnits[name] = evUnitFolder.getId();
+  });
+
   PropertiesService.getScriptProperties().setProperty('DRIVE_ROOT_FOLDER_ID', result.rootId);
+  PropertiesService.getScriptProperties().setProperty('WORK_EVIDENCE_ROOT_ID', result.workEvidenceRootId);
   Logger.log(JSON.stringify(result));
   return result;
 }

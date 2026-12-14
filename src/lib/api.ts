@@ -1,12 +1,17 @@
 import type {
   AuditLogRecord,
   BusinessProcessRecord,
+  ChecklistItemRecord,
+  ChecklistResponseRecord,
+  ChecklistSubmissionRecord,
+  ChecklistTemplateRecord,
   DashboardPayload,
   DocumentApprovalRecord,
   DocumentRecord,
   DocumentRevisionRecord,
   DocumentSettingRecord,
   EmployeeAssignmentRecord,
+  EvidenceRecord,
   JobDescriptionRecord,
   PositionRecord,
   ProcessFlowchartRecord,
@@ -19,8 +24,16 @@ import type {
   SopStepRecord,
   UnitRecord,
   UserRecord,
+  WorkAssignmentMemberRecord,
+  WorkAssignmentRecord,
   WorkInstructionRecord,
   WorkInstructionStepRecord,
+  WorkLogRecord,
+  WorkMonitoringDashboardPayload,
+  WorkNotificationItem,
+  WorkOrderRecord,
+  WorkStatusHistoryRecord,
+  WorkVerificationRecord,
 } from '../../shared/schema';
 import { getAccessToken } from './auth';
 
@@ -738,4 +751,420 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ settings }),
     }),
+
+  // Phase 4: Work Assignments
+  getWorkAssignments: (params?: { unit_id?: string; status?: string; my_only?: boolean }) => {
+    const qs = new URLSearchParams();
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.my_only) qs.set('my_only', 'true');
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      assignments: WorkAssignmentRecord[];
+      membersByWork: Record<string, WorkAssignmentMemberRecord[]>;
+    }>(`/api/work-assignments${suffix}`);
+  },
+
+  getWorkAssignmentDetail: (workId: string) =>
+    apiRequest<{
+      assignment: WorkAssignmentRecord;
+      members: WorkAssignmentMemberRecord[];
+      workLogs: WorkLogRecord[];
+      checklistSubmissions: ChecklistSubmissionRecord[];
+      evidences: EvidenceRecord[];
+      verifications: WorkVerificationRecord[];
+      history: WorkStatusHistoryRecord[];
+      unit: UnitRecord | null;
+      process: BusinessProcessRecord | null;
+      sop: SopDocumentRecord | null;
+      workInstruction: WorkInstructionRecord | null;
+    }>(`/api/work-assignments/${encodeURIComponent(workId)}`),
+
+  createWorkAssignment: (payload: Record<string, unknown>) =>
+    apiRequest<{ assignment: WorkAssignmentRecord; members: WorkAssignmentMemberRecord[] }>(
+      '/api/work-assignments',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  updateWorkAssignment: (workId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ assignment: WorkAssignmentRecord }>(
+      `/api/work-assignments/${encodeURIComponent(workId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  updateWorkAssignmentMembers: (
+    workId: string,
+    members: Array<{ user_id: string; member_role?: string }>
+  ) =>
+    apiRequest<{ members: WorkAssignmentMemberRecord[] }>(
+      `/api/work-assignments/${encodeURIComponent(workId)}/members`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ members }),
+      }
+    ),
+
+  acceptWorkAssignment: (workId: string, notes?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord }>(
+      `/api/work-assignments/${encodeURIComponent(workId)}/accept`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }
+    ),
+
+  updateWorkAssignmentStatus: (workId: string, status: string, notes?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord }>(
+      `/api/work-assignments/${encodeURIComponent(workId)}/status`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ status, notes }),
+      }
+    ),
+
+  submitWorkAssignment: (workId: string, notes?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord }>(
+      `/api/work-assignments/${encodeURIComponent(workId)}/submit`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }
+    ),
+
+  cancelWorkAssignment: (workId: string, notes?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord }>(
+      `/api/work-assignments/${encodeURIComponent(workId)}/cancel`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }
+    ),
+
+  // Phase 4: Work Orders
+  getWorkOrders: (params?: { unit_id?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ workOrders: WorkOrderRecord[] }>(`/api/work-orders${suffix}`);
+  },
+
+  getWorkOrderDetail: (workOrderId: string) =>
+    apiRequest<{
+      workOrder: WorkOrderRecord;
+      evidences: EvidenceRecord[];
+      workLogs: WorkLogRecord[];
+      history: WorkStatusHistoryRecord[];
+    }>(`/api/work-orders/${encodeURIComponent(workOrderId)}`),
+
+  createWorkOrder: (payload: Record<string, unknown>) =>
+    apiRequest<{ workOrder: WorkOrderRecord }>('/api/work-orders', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateWorkOrder: (workOrderId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ workOrder: WorkOrderRecord }>(
+      `/api/work-orders/${encodeURIComponent(workOrderId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  assignWorkOrder: (
+    workOrderId: string,
+    payload: {
+      assigned_user_id: string;
+      priority?: string;
+      target_date?: string;
+      follow_up_notes?: string;
+    }
+  ) =>
+    apiRequest<{ workOrder: WorkOrderRecord }>(
+      `/api/work-orders/${encodeURIComponent(workOrderId)}/assign`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  resolveWorkOrder: (
+    workOrderId: string,
+    payload: { resolution_notes: string; after_evidence_id?: string }
+  ) =>
+    apiRequest<{ workOrder: WorkOrderRecord }>(
+      `/api/work-orders/${encodeURIComponent(workOrderId)}/resolve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  closeWorkOrder: (
+    workOrderId: string,
+    payload?: { status?: 'Verified' | 'Closed'; follow_up_notes?: string }
+  ) =>
+    apiRequest<{ workOrder: WorkOrderRecord }>(
+      `/api/work-orders/${encodeURIComponent(workOrderId)}/close`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+
+  // Phase 4: Work Logs
+  getWorkLogs: (params?: {
+    unit_id?: string;
+    user_id?: string;
+    date_from?: string;
+    date_to?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.date_from) qs.set('date_from', params.date_from);
+    if (params?.date_to) qs.set('date_to', params.date_to);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ workLogs: WorkLogRecord[] }>(`/api/work-logs${suffix}`);
+  },
+
+  createWorkLog: (payload: Record<string, unknown>) =>
+    apiRequest<{ workLog: WorkLogRecord }>('/api/work-logs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateWorkLog: (workLogId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ workLog: WorkLogRecord }>(`/api/work-logs/${encodeURIComponent(workLogId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  submitWorkLog: (workLogId: string) =>
+    apiRequest<{ workLog: WorkLogRecord }>(
+      `/api/work-logs/${encodeURIComponent(workLogId)}/submit`,
+      { method: 'POST' }
+    ),
+
+  // Phase 4: Checklists
+  getChecklistTemplates: () =>
+    apiRequest<{
+      templates: ChecklistTemplateRecord[];
+      itemCounts: Record<string, number>;
+    }>('/api/checklists/templates'),
+
+  createChecklistTemplate: (payload: Record<string, unknown>) =>
+    apiRequest<{ template: ChecklistTemplateRecord }>('/api/checklists/templates', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateChecklistTemplate: (templateId: string, payload: Record<string, unknown>) =>
+    apiRequest<{ template: ChecklistTemplateRecord }>(
+      `/api/checklists/templates/${encodeURIComponent(templateId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  getChecklistItems: (templateId: string) =>
+    apiRequest<{ template: ChecklistTemplateRecord; items: ChecklistItemRecord[] }>(
+      `/api/checklists/templates/${encodeURIComponent(templateId)}/items`
+    ),
+
+  saveChecklistItems: (templateId: string, items: Partial<ChecklistItemRecord>[]) =>
+    apiRequest<{ items: ChecklistItemRecord[] }>(
+      `/api/checklists/templates/${encodeURIComponent(templateId)}/items`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ items }),
+      }
+    ),
+
+  getChecklistSubmissions: (unitId?: string) =>
+    apiRequest<{ submissions: ChecklistSubmissionRecord[] }>(
+      `/api/checklists/submissions${unitId ? `?unit_id=${encodeURIComponent(unitId)}` : ''}`
+    ),
+
+  getChecklistSubmissionDetail: (submissionId: string) =>
+    apiRequest<{
+      submission: ChecklistSubmissionRecord;
+      template: ChecklistTemplateRecord | null;
+      items: ChecklistItemRecord[];
+      responses: ChecklistResponseRecord[];
+      evidences: EvidenceRecord[];
+    }>(`/api/checklists/submissions/${encodeURIComponent(submissionId)}`),
+
+  submitChecklist: (payload: {
+    template_id: string;
+    work_id?: string;
+    scheduled_date?: string;
+    responses: Array<{
+      item_id: string;
+      answer_value: string;
+      numeric_value?: string;
+      text_value?: string;
+      notes?: string;
+      evidence_id?: string;
+      follow_up_work_order_id?: string;
+      create_follow_up_wo?: boolean;
+      wo_location?: string;
+    }>;
+  }) =>
+    apiRequest<{
+      submission: ChecklistSubmissionRecord;
+      responses: ChecklistResponseRecord[];
+      createdWorkOrders: WorkOrderRecord[];
+    }>('/api/checklists/submissions', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  verifyChecklistSubmission: (
+    submissionId: string,
+    decision: 'Approved' | 'Revision Required',
+    notes?: string
+  ) =>
+    apiRequest<{ submission: ChecklistSubmissionRecord }>(
+      `/api/checklists/submissions/${encodeURIComponent(submissionId)}/verify`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision, notes }),
+      }
+    ),
+
+  // Phase 4: Evidence Management
+  getEvidences: (params?: {
+    unit_id?: string;
+    work_id?: string;
+    work_order_id?: string;
+    work_log_id?: string;
+    checklist_submission_id?: string;
+    evidence_type?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.work_id) qs.set('work_id', params.work_id);
+    if (params?.work_order_id) qs.set('work_order_id', params.work_order_id);
+    if (params?.work_log_id) qs.set('work_log_id', params.work_log_id);
+    if (params?.checklist_submission_id) qs.set('checklist_submission_id', params.checklist_submission_id);
+    if (params?.evidence_type) qs.set('evidence_type', params.evidence_type);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ evidences: EvidenceRecord[] }>(`/api/evidence${suffix}`);
+  },
+
+  uploadEvidence: (payload: {
+    unit_id?: string;
+    work_id?: string;
+    work_order_id?: string;
+    work_log_id?: string;
+    checklist_submission_id?: string;
+    evidence_type: string;
+    description?: string;
+    file_name: string;
+    mime_type: string;
+    file_base64: string;
+  }) =>
+    apiRequest<{ evidence: EvidenceRecord }>('/api/evidence/upload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  archiveEvidence: (evidenceId: string) =>
+    apiRequest<{ evidence: EvidenceRecord }>(
+      `/api/evidence/${encodeURIComponent(evidenceId)}/archive`,
+      { method: 'POST' }
+    ),
+
+  deleteEvidence: (evidenceId: string) =>
+    apiRequest<{ ok: boolean; evidence_id: string }>(
+      `/api/evidence/${encodeURIComponent(evidenceId)}`,
+      { method: 'DELETE' }
+    ),
+
+  fetchEvidenceFileBlob: (evidenceId: string, mode: 'preview' | 'download' = 'preview') =>
+    fetchAuthenticatedBlob(
+      `/api/evidence/${encodeURIComponent(evidenceId)}/file?mode=${mode}`
+    ),
+
+  // Phase 4: Work Verifications & History
+  getPendingVerifications: () =>
+    apiRequest<{
+      pendingAssignments: WorkAssignmentRecord[];
+      pendingChecklists: ChecklistSubmissionRecord[];
+      pendingWorkOrders: WorkOrderRecord[];
+      recentVerifications: WorkVerificationRecord[];
+    }>('/api/work-verifications/pending'),
+
+  verifyWorkAssignment: (workId: string, notes?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord; verification: WorkVerificationRecord }>(
+      `/api/work-verifications/${encodeURIComponent(workId)}/verify`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes }),
+      }
+    ),
+
+  rejectWorkAssignment: (workId: string, notes: string, required_correction?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord; verification: WorkVerificationRecord }>(
+      `/api/work-verifications/${encodeURIComponent(workId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ notes, required_correction }),
+      }
+    ),
+
+  requestWorkCorrection: (workId: string, required_correction: string, notes?: string) =>
+    apiRequest<{ assignment: WorkAssignmentRecord; verification: WorkVerificationRecord }>(
+      `/api/work-verifications/${encodeURIComponent(workId)}/correction`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ required_correction, notes }),
+      }
+    ),
+
+  getWorkStatusHistory: (entityType?: string, entityId?: string) => {
+    const qs = new URLSearchParams();
+    if (entityType) qs.set('entity_type', entityType);
+    if (entityId) qs.set('entity_id', entityId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ history: WorkStatusHistoryRecord[] }>(
+      `/api/work-status-history${suffix}`
+    );
+  },
+
+  // Phase 4: Work Monitoring & Notifications
+  getWorkMonitoringDashboard: (params?: {
+    period?: string;
+    unit_id?: string;
+    user_id?: string;
+    work_category?: string;
+    priority?: string;
+    status?: string;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.period) qs.set('period', params.period);
+    if (params?.unit_id) qs.set('unit_id', params.unit_id);
+    if (params?.user_id) qs.set('user_id', params.user_id);
+    if (params?.work_category) qs.set('work_category', params.work_category);
+    if (params?.priority) qs.set('priority', params.priority);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<WorkMonitoringDashboardPayload>(`/api/work-monitoring/dashboard${suffix}`);
+  },
+
+  getWorkNotifications: () =>
+    apiRequest<{ notifications: WorkNotificationItem[] }>('/api/work-monitoring/notifications'),
 };

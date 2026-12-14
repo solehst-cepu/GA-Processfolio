@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
@@ -275,10 +275,17 @@ export const WorkInstructionsView: React.FC<WorkInstructionsViewProps> = ({
     }
   }, [initialSelectedWiId, openDetail]);
 
+  const handledCreateForSopRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (initialCreateForSopId && sops.length > 0) {
+    if (!initialCreateForSopId) {
+      handledCreateForSopRef.current = null;
+      return;
+    }
+    if (handledCreateForSopRef.current !== initialCreateForSopId && sops.length > 0) {
       const parentSop = sops.find((s) => s.sop_id === initialCreateForSopId);
       if (parentSop) {
+        handledCreateForSopRef.current = initialCreateForSopId;
         setEditingWiId(null);
         setWiForm({
           ...EMPTY_WI_FORM,

@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
+  Bell,
   Building2,
+  Camera,
+  CheckSquare,
+  ClipboardList,
+  Clock,
   Database,
   FileCheck2,
   FileCode2,
@@ -14,19 +20,23 @@ import {
   Menu,
   RefreshCw,
   ShieldCheck,
+  Ticket,
   Users,
   Workflow,
   Wrench,
   X,
 } from 'lucide-react';
-import type { SessionInfo } from '../shared/schema';
+import type { SessionInfo, WorkNotificationItem } from '../shared/schema';
 import { AuditLogsView } from './components/AuditLogsView';
 import { BusinessProcessesView } from './components/BusinessProcessesView';
+import { ChecklistsView } from './components/ChecklistsView';
 import { DashboardView } from './components/DashboardView';
 import { DatabaseSetupPanel } from './components/DatabaseSetupPanel';
 import { DeliverablesView } from './components/DeliverablesView';
 import { DocumentCenterView } from './components/DocumentCenterView';
 import { DocumentControlView } from './components/DocumentControlView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { EvidenceManagementView } from './components/EvidenceManagementView';
 import { JobDescriptionsView } from './components/JobDescriptionsView';
 import { LandingPage } from './components/LandingPage';
 import { LoginScreen } from './components/LoginScreen';
@@ -34,7 +44,12 @@ import { OrganizationView } from './components/OrganizationView';
 import { ProcessFlowchartView } from './components/ProcessFlowchartView';
 import { SopManagementView } from './components/SopManagementView';
 import { UsersView } from './components/UsersView';
+import { WorkAssignmentsView } from './components/WorkAssignmentsView';
 import { WorkInstructionsView } from './components/WorkInstructionsView';
+import { WorkLogsView } from './components/WorkLogsView';
+import { WorkMonitoringView } from './components/WorkMonitoringView';
+import { WorkOrdersView } from './components/WorkOrdersView';
+import { WorkVerificationView } from './components/WorkVerificationView';
 import { api, setClientSpreadsheetId, setTokenExpiredHandler } from './lib/api';
 import {
   clearAccessToken,
@@ -56,6 +71,13 @@ export type NavTab =
   | 'work_instructions'
   | 'document_center'
   | 'document_control'
+  | 'work_assignments'
+  | 'work_orders'
+  | 'work_logs'
+  | 'checklists'
+  | 'evidence'
+  | 'work_verification'
+  | 'work_monitoring'
   | 'users'
   | 'setup'
   | 'audit'
@@ -73,10 +95,16 @@ const ROLE_DISPLAY: Record<string, string> = {
   STAFF: 'Staff',
 };
 
+type NavSectionName =
+  | 'ORGANISASI & PROSES'
+  | 'DOCUMENT MANAGEMENT'
+  | 'WORK MANAGEMENT'
+  | 'SISTEM & KONTROL';
+
 const NAV_ITEMS: Array<{
   id: NavTab;
   label: string;
-  section: 'ORGANISASI & PROSES' | 'DOCUMENT MANAGEMENT' | 'SISTEM & KONTROL';
+  section: NavSectionName;
   icon: React.ComponentType<{ className?: string }>;
   roles?: string[];
 }> = [
@@ -89,6 +117,19 @@ const NAV_ITEMS: Array<{
   { id: 'work_instructions', label: 'Instruksi Kerja', section: 'DOCUMENT MANAGEMENT', icon: Wrench },
   { id: 'document_center', label: 'Document Center', section: 'DOCUMENT MANAGEMENT', icon: FolderOpen },
   { id: 'document_control', label: 'Document Control', section: 'DOCUMENT MANAGEMENT', icon: ShieldCheck },
+  { id: 'work_assignments', label: 'Work Assignment', section: 'WORK MANAGEMENT', icon: ClipboardList },
+  { id: 'work_orders', label: 'Work Order', section: 'WORK MANAGEMENT', icon: Ticket },
+  { id: 'work_logs', label: 'Work Logs', section: 'WORK MANAGEMENT', icon: Clock },
+  { id: 'checklists', label: 'Checklist', section: 'WORK MANAGEMENT', icon: CheckSquare },
+  { id: 'evidence', label: 'Evidence Management', section: 'WORK MANAGEMENT', icon: Camera },
+  {
+    id: 'work_verification',
+    label: 'Work Verification',
+    section: 'WORK MANAGEMENT',
+    icon: ShieldCheck,
+    roles: ['SUPER_ADMIN', 'GA_MANAGER', 'UNIT_HEAD'],
+  },
+  { id: 'work_monitoring', label: 'Work Monitoring', section: 'WORK MANAGEMENT', icon: Activity },
   { id: 'users', label: 'Pengguna & RBAC', section: 'SISTEM & KONTROL', icon: Users },
   { id: 'setup', label: 'Database & Drive', section: 'SISTEM & KONTROL', icon: Database, roles: ['SUPER_ADMIN', 'GA_MANAGER'] },
   { id: 'audit', label: 'Log Audit', section: 'SISTEM & KONTROL', icon: History },
@@ -101,9 +142,10 @@ const NAV_ITEMS: Array<{
   },
 ];
 
-const NAV_SECTIONS: Array<'ORGANISASI & PROSES' | 'DOCUMENT MANAGEMENT' | 'SISTEM & KONTROL'> = [
+const NAV_SECTIONS: NavSectionName[] = [
   'ORGANISASI & PROSES',
   'DOCUMENT MANAGEMENT',
+  'WORK MANAGEMENT',
   'SISTEM & KONTROL',
 ];
 
@@ -124,6 +166,11 @@ export default function App() {
   const [createSopForProcessId, setCreateSopForProcessId] = useState<string | null>(null);
   const [focusedWiId, setFocusedWiId] = useState<string | null>(null);
   const [createWiForSopId, setCreateWiForSopId] = useState<string | null>(null);
+  const [focusedWorkId, setFocusedWorkId] = useState<string | null>(null);
+  const [focusedWoId, setFocusedWoId] = useState<string | null>(null);
+  const [focusedSubmissionId, setFocusedSubmissionId] = useState<string | null>(null);
+  const [notifications, setNotifications] = useState<WorkNotificationItem[]>([]);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [tokenNearExpiry, setTokenNearExpiry] = useState(false);
@@ -239,6 +286,32 @@ export default function App() {
     );
     return () => unsub();
   }, [refreshSession]);
+
+  const loadNotifications = useCallback(async () => {
+    if (!session || session.needsSetup || !session.user) return;
+    try {
+      const res = await api.getWorkNotifications();
+      setNotifications(res.notifications || []);
+    } catch {
+      // Ignore silent notification background fetch errors
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [loadNotifications, activeTab]);
+
+  const resetFocusStates = useCallback(() => {
+    setFocusedJdId(null);
+    setFocusedProcessId(null);
+    setFocusedSopId(null);
+    setCreateSopForProcessId(null);
+    setFocusedWiId(null);
+    setCreateWiForSopId(null);
+    setFocusedWorkId(null);
+    setFocusedWoId(null);
+    setFocusedSubmissionId(null);
+  }, []);
 
   const handleLogin = async () => {
     setLoggingIn(true);
@@ -408,12 +481,7 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => {
-                          setFocusedJdId(null);
-                          setFocusedProcessId(null);
-                          setFocusedSopId(null);
-                          setCreateSopForProcessId(null);
-                          setFocusedWiId(null);
-                          setCreateWiForSopId(null);
+                          resetFocusStates();
                           setActiveTab(item.id);
                         }}
                         className={`flex w-full items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
@@ -491,12 +559,7 @@ export default function App() {
                             key={item.id}
                             type="button"
                             onClick={() => {
-                              setFocusedJdId(null);
-                              setFocusedProcessId(null);
-                              setFocusedSopId(null);
-                              setCreateSopForProcessId(null);
-                              setFocusedWiId(null);
-                              setCreateWiForSopId(null);
+                              resetFocusStates();
                               setActiveTab(item.id);
                               setMobileMenuOpen(false);
                             }}
@@ -568,6 +631,100 @@ export default function App() {
                   <span className="md:hidden">Perpanjang</span>
                 </button>
               )}
+
+              {/* Operational Notifications Bell */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !notifOpen;
+                    setNotifOpen(next);
+                    if (next) void loadNotifications();
+                  }}
+                  className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  aria-label="Notifikasi Operasional"
+                >
+                  <Bell className="h-4 w-4" />
+                  {notifications.length > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-600 px-1 font-mono text-[10px] font-bold text-white">
+                      {notifications.length > 9 ? '9+' : notifications.length}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-30"
+                      onClick={() => setNotifOpen(false)}
+                    />
+                    <div className="absolute right-0 z-40 mt-2 w-80 max-w-[90vw] rounded-xl border border-slate-200 bg-white p-3 shadow-xl">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                        <span className="text-xs font-bold text-slate-900">
+                          Notifikasi Operasional ({notifications.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void loadNotifications()}
+                          className="text-[11px] font-semibold text-[#14532D] hover:underline"
+                        >
+                          Segarkan
+                        </button>
+                      </div>
+                      <div className="mt-2 max-h-80 space-y-1.5 overflow-y-auto">
+                        {notifications.length === 0 ? (
+                          <p className="py-6 text-center text-xs text-slate-500">
+                            Tidak ada notifikasi aktif saat ini.
+                          </p>
+                        ) : (
+                          notifications.map((n) => (
+                            <button
+                              key={n.id}
+                              type="button"
+                              onClick={() => {
+                                setNotifOpen(false);
+                                resetFocusStates();
+                                if (n.entity_type === 'WORK_ASSIGNMENT') {
+                                  setFocusedWorkId(n.entity_id);
+                                  setActiveTab('work_assignments');
+                                } else if (n.entity_type === 'WORK_ORDER') {
+                                  setFocusedWoId(n.entity_id);
+                                  setActiveTab('work_orders');
+                                } else if (n.entity_type === 'CHECKLIST') {
+                                  setFocusedSubmissionId(n.entity_id);
+                                  setActiveTab('checklists');
+                                }
+                              }}
+                              className="w-full rounded-lg border border-slate-100 bg-slate-50/70 p-2.5 text-left transition-colors hover:border-[#14532D]/40 hover:bg-emerald-50/40"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`text-[11px] font-bold ${
+                                    n.severity === 'danger'
+                                      ? 'text-red-700'
+                                      : n.severity === 'warning'
+                                        ? 'text-amber-700'
+                                        : n.severity === 'success'
+                                          ? 'text-emerald-700'
+                                          : 'text-[#14532D]'
+                                  }`}
+                                >
+                                  {n.title}
+                                </span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  {n.date.slice(0, 10)}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-xs text-slate-600">{n.description}</p>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+
               <div className="hidden text-right sm:block">
                 <p className="text-xs font-semibold text-slate-900">{session.user.full_name}</p>
                 <p className="text-[11px] text-slate-500">
@@ -591,9 +748,14 @@ export default function App() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-          {activeTab === 'dashboard' && (
-            <DashboardView session={session} onNavigate={(tab) => setActiveTab(tab)} />
-          )}
+          <ErrorBoundary
+            key={activeTab}
+            title="Gagal Memuat Modul"
+            onReset={() => setActiveTab('dashboard')}
+          >
+            {activeTab === 'dashboard' && (
+              <DashboardView session={session} onNavigate={(tab) => setActiveTab(tab)} />
+            )}
           {activeTab === 'units' && (
             <OrganizationView
               session={session}
@@ -696,6 +858,75 @@ export default function App() {
               onOpenDocumentCenter={() => setActiveTab('document_center')}
             />
           )}
+          {activeTab === 'work_assignments' && (
+            <WorkAssignmentsView
+              session={session}
+              onToast={showToast}
+              initialWorkId={focusedWorkId}
+              onOpenBusinessProcess={(processId) => {
+                setFocusedProcessId(processId);
+                setActiveTab('business_processes');
+              }}
+              onOpenSop={(sopId) => {
+                setFocusedSopId(sopId);
+                setCreateSopForProcessId(null);
+                setActiveTab('sops');
+              }}
+              onOpenWorkInstruction={(wiId) => {
+                setFocusedWiId(wiId);
+                setCreateWiForSopId(null);
+                setActiveTab('work_instructions');
+              }}
+            />
+          )}
+          {activeTab === 'work_orders' && (
+            <WorkOrdersView
+              session={session}
+              onToast={showToast}
+              initialWorkOrderId={focusedWoId}
+            />
+          )}
+          {activeTab === 'work_logs' && (
+            <WorkLogsView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'checklists' && (
+            <ChecklistsView
+              session={session}
+              onToast={showToast}
+              initialSubmissionId={focusedSubmissionId}
+            />
+          )}
+          {activeTab === 'evidence' && (
+            <EvidenceManagementView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'work_verification' && (
+            <WorkVerificationView
+              session={session}
+              onToast={showToast}
+              onOpenWorkAssignment={(workId) => {
+                setFocusedWorkId(workId);
+                setActiveTab('work_assignments');
+              }}
+              onOpenWorkOrder={(woId) => {
+                setFocusedWoId(woId);
+                setActiveTab('work_orders');
+              }}
+              onOpenChecklistSubmission={(subId) => {
+                setFocusedSubmissionId(subId);
+                setActiveTab('checklists');
+              }}
+            />
+          )}
+          {activeTab === 'work_monitoring' && (
+            <WorkMonitoringView
+              session={session}
+              onToast={showToast}
+              onOpenWorkAssignment={(workId) => {
+                setFocusedWorkId(workId);
+                setActiveTab('work_assignments');
+              }}
+            />
+          )}
           {activeTab === 'users' && <UsersView session={session} onToast={showToast} />}
           {activeTab === 'setup' && (
             <DatabaseSetupPanel
@@ -706,6 +937,7 @@ export default function App() {
           )}
           {activeTab === 'audit' && <AuditLogsView onToast={showToast} />}
           {activeTab === 'deliverables' && <DeliverablesView />}
+          </ErrorBoundary>
         </main>
       </div>
 

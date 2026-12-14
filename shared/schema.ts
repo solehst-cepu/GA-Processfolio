@@ -73,6 +73,117 @@ export const ALLOWED_UPLOAD_MIME_TYPES = new Set([
 
 export const MAX_UPLOAD_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB
 
+export const WORK_EVIDENCE_ROOT_SUBFOLDER = 'WORK_EVIDENCE';
+
+export const WORK_EVIDENCE_UNIT_FOLDERS = [
+  'SECURITY',
+  'RESOURCES',
+  'DRIVER_TRANSPORTATION',
+  'IT',
+  'KANTIN_LAZMART',
+  'ANTAR_JEMPUT',
+  'GENERAL_DOCUMENTS',
+] as const;
+
+export const ALLOWED_EVIDENCE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'pdf'] as const;
+
+export const ALLOWED_EVIDENCE_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'application/pdf',
+]);
+
+export const WORK_CATEGORIES = [
+  'Daily Routine',
+  'Weekly Routine',
+  'Monthly Routine',
+  'Periodic Maintenance',
+  'Corrective Work',
+  'Project',
+  'Incident Handling',
+  'Ad Hoc Request',
+] as const;
+export type WorkCategory = (typeof WORK_CATEGORIES)[number];
+
+export const WORK_PRIORITIES = ['Low', 'Normal', 'High', 'Urgent'] as const;
+export type WorkPriority = (typeof WORK_PRIORITIES)[number];
+
+export const WORK_ASSIGNMENT_STATUSES = [
+  'Draft',
+  'Assigned',
+  'Accepted',
+  'In Progress',
+  'Pending',
+  'Submitted',
+  'Under Verification',
+  'Completed',
+  'Rejected',
+  'Cancelled',
+] as const;
+export type WorkAssignmentStatus = (typeof WORK_ASSIGNMENT_STATUSES)[number];
+
+export const WORK_ORDER_STATUSES = [
+  'Reported',
+  'Reviewed',
+  'Assigned',
+  'In Progress',
+  'Pending',
+  'Submitted',
+  'Verified',
+  'Closed',
+] as const;
+export type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
+
+export const WORK_ORDER_ISSUE_CATEGORIES = [
+  'Perbaikan Sarana & AC',
+  'Kendaraan & Transportasi',
+  'Jaringan, Wi-Fi & IT',
+  'Permintaan ATK & Logistik',
+  'Kebersihan & Lingkungan',
+  'Keamanan & Pengamanan',
+  'Layanan Antar Jemput',
+  'Kantin & Konsumsi',
+  'Lainnya',
+] as const;
+
+export const CHECKLIST_FREQUENCIES = [
+  'Harian',
+  'Mingguan',
+  'Bulanan',
+  'Semesteran',
+  'Tahunan',
+  'Custom',
+] as const;
+export type ChecklistFrequency = (typeof CHECKLIST_FREQUENCIES)[number];
+
+export const CHECKLIST_ANSWER_TYPES = [
+  'Sesuai',
+  'Tidak Sesuai',
+  'Tidak Berlaku',
+  'Angka atau Kuantitas',
+  'Catatan Teks',
+] as const;
+
+export const EVIDENCE_TYPES = [
+  'Foto Sebelum Pekerjaan',
+  'Foto Selama Pekerjaan',
+  'Foto Setelah Pekerjaan',
+  'Dokumen',
+  'Formulir',
+  'Berita Acara',
+  'Checklist',
+  'Bukti Serah Terima',
+  'Bukti Lainnya',
+] as const;
+export type EvidenceType = (typeof EVIDENCE_TYPES)[number];
+
+export const VERIFICATION_RESULTS = [
+  'Approved',
+  'Rejected',
+  'Revision Required',
+] as const;
+export type VerificationResult = (typeof VERIFICATION_RESULTS)[number];
+
 export const SOP_STATUSES = [
   'Draft',
   'Submitted for Review',
@@ -532,7 +643,7 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
   {
     name: 'WORK_LOGS',
     phase: 4,
-    description: 'Catatan pelaksanaan pekerjaan harian staf dan verifikasi Unit Head.',
+    description: 'Catatan pelaksanaan pekerjaan harian staf (waktu, durasi, hasil, kendala, evidence, verifikasi).',
     headers: [
       'work_log_id',
       'unit_id',
@@ -552,12 +663,25 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+      'work_id',
+      'work_order_id',
+      'user_id',
+      'work_type',
+      'start_time',
+      'end_time',
+      'duration_minutes',
+      'activity_description',
+      'result',
+      'obstacles',
+      'follow_up',
+      'evidence_id',
+      'submitted_at',
     ],
   },
   {
     name: 'EVIDENCE',
     phase: 4,
-    description: 'Bukti foto, form, atau dokumen hasil pelaksanaan kerja di Google Drive.',
+    description: 'Bukti foto, form, berita acara, atau dokumen hasil pelaksanaan kerja di Google Drive.',
     headers: [
       'evidence_id',
       'work_log_id',
@@ -572,6 +696,14 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+      'work_id',
+      'work_order_id',
+      'checklist_submission_id',
+      'evidence_type',
+      'file_size',
+      'drive_file_url',
+      'description',
+      'uploaded_at',
     ],
   },
   {
@@ -693,6 +825,184 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'updated_at',
       'updated_by',
+    ],
+  },
+  {
+    name: 'WORK_ASSIGNMENTS',
+    phase: 4,
+    description: 'Penugasan pekerjaan operasional terintegrasi ke Unit, BP, SOP, dan Instruksi Kerja.',
+    headers: [
+      'work_id',
+      'work_number',
+      'title',
+      'description',
+      'unit_id',
+      'business_process_id',
+      'sop_id',
+      'ik_id',
+      'work_category',
+      'priority',
+      'start_date',
+      'due_date',
+      'responsible_user_id',
+      'assigned_by',
+      'target_result',
+      'notes',
+      'status',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'WORK_ASSIGNMENT_MEMBERS',
+    phase: 4,
+    description: 'Anggota tim pelaksana pada setiap penugasan pekerjaan.',
+    headers: [
+      'assignment_member_id',
+      'work_id',
+      'user_id',
+      'member_role',
+      'assigned_at',
+      'status',
+    ],
+  },
+  {
+    name: 'WORK_ORDERS',
+    phase: 4,
+    description: 'Tiket permintaan dan penanganan pekerjaan operasional dari pengguna/unit.',
+    headers: [
+      'work_order_id',
+      'ticket_number',
+      'report_date',
+      'reporter_id',
+      'unit_id',
+      'location',
+      'issue_category',
+      'description',
+      'initial_evidence_id',
+      'priority',
+      'assigned_user_id',
+      'target_date',
+      'status',
+      'resolution_notes',
+      'after_evidence_id',
+      'pending_reason',
+      'follow_up_notes',
+      'completion_date',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'CHECKLIST_TEMPLATES',
+    phase: 4,
+    description: 'Template checklist pemeriksaan rutin dan berkala yang terhubung dengan Unit dan SOP.',
+    headers: [
+      'template_id',
+      'title',
+      'unit_id',
+      'sop_id',
+      'frequency',
+      'assigned_user_id',
+      'scheduled_info',
+      'description',
+      'is_active',
+      'created_by',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'CHECKLIST_ITEMS',
+    phase: 4,
+    description: 'Butir item pemeriksaan terurut beserta standar yang diharapkan pada tiap template checklist.',
+    headers: [
+      'item_id',
+      'template_id',
+      'item_name',
+      'description',
+      'expected_standard',
+      'answer_type',
+      'is_required',
+      'sequence_number',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'CHECKLIST_SUBMISSIONS',
+    phase: 4,
+    description: 'Hasil pengisian checklist berkala lengkap dengan skor kepatuhan dan status verifikasi.',
+    headers: [
+      'submission_id',
+      'template_id',
+      'work_id',
+      'user_id',
+      'unit_id',
+      'scheduled_date',
+      'submitted_at',
+      'compliance_percentage',
+      'total_items',
+      'compliant_count',
+      'non_compliant_count',
+      'na_count',
+      'needs_action',
+      'status',
+      'verified_by',
+      'verified_at',
+      'verifier_notes',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'CHECKLIST_RESPONSES',
+    phase: 4,
+    description: 'Jawaban per item checklist, catatan temuan, bukti foto, dan tautan tindak lanjut Work Order.',
+    headers: [
+      'response_id',
+      'submission_id',
+      'item_id',
+      'answer_value',
+      'numeric_value',
+      'text_value',
+      'notes',
+      'evidence_id',
+      'follow_up_work_order_id',
+      'needs_action',
+      'created_at',
+      'updated_at',
+    ],
+  },
+  {
+    name: 'WORK_VERIFICATIONS',
+    phase: 4,
+    description: 'Rekaman keputusan verifikasi, catatan perbaikan, dan persetujuan hasil pekerjaan.',
+    headers: [
+      'verification_id',
+      'work_id',
+      'verifier_id',
+      'verification_date',
+      'result',
+      'notes',
+      'required_correction',
+      'status',
+      'created_at',
+    ],
+  },
+  {
+    name: 'WORK_STATUS_HISTORY',
+    phase: 4,
+    description: 'Riwayat perubahan status seluruh entitas pelaksanaan kerja (Work Assignment, Order, Log, Checklist).',
+    headers: [
+      'history_id',
+      'entity_type',
+      'entity_id',
+      'previous_status',
+      'new_status',
+      'changed_by',
+      'change_notes',
+      'changed_at',
     ],
   },
 ];
@@ -1368,4 +1678,256 @@ export const BASELINE_PORTAL_SUMMARY: PublicPortalSummary = {
   ],
   monthly_kpi_trend: [],
 };
+
+// ==========================================
+// PHASE 4 RECORDS & MONITORING INTERFACES
+// ==========================================
+
+export interface WorkAssignmentRecord {
+  work_id: string;
+  work_number: string;
+  title: string;
+  description: string;
+  unit_id: string;
+  business_process_id: string;
+  sop_id: string;
+  ik_id: string;
+  work_category: string;
+  priority: string;
+  start_date: string;
+  due_date: string;
+  responsible_user_id: string;
+  assigned_by: string;
+  target_result: string;
+  notes: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkAssignmentMemberRecord {
+  assignment_member_id: string;
+  work_id: string;
+  user_id: string;
+  member_role: string;
+  assigned_at: string;
+  status: string;
+}
+
+export interface WorkOrderRecord {
+  work_order_id: string;
+  ticket_number: string;
+  report_date: string;
+  reporter_id: string;
+  unit_id: string;
+  location: string;
+  issue_category: string;
+  description: string;
+  initial_evidence_id: string;
+  priority: string;
+  assigned_user_id: string;
+  target_date: string;
+  status: string;
+  resolution_notes: string;
+  after_evidence_id: string;
+  pending_reason: string;
+  follow_up_notes: string;
+  completion_date: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkLogRecord {
+  work_log_id: string;
+  work_id: string;
+  work_order_id: string;
+  user_id: string;
+  staff_user_id: string;
+  unit_id: string;
+  process_id: string;
+  sop_id: string;
+  work_type: string;
+  work_date: string;
+  start_time: string;
+  end_time: string;
+  duration_minutes: string;
+  title: string;
+  activity_description: string;
+  result: string;
+  result_summary: string;
+  obstacles: string;
+  issues: string;
+  follow_up: string;
+  evidence_id: string;
+  status: string;
+  verified_by: string;
+  verified_at: string;
+  verifier_notes: string;
+  submitted_at: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface ChecklistTemplateRecord {
+  template_id: string;
+  title: string;
+  unit_id: string;
+  sop_id: string;
+  frequency: string;
+  assigned_user_id: string;
+  scheduled_info: string;
+  description: string;
+  is_active: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChecklistItemRecord {
+  item_id: string;
+  template_id: string;
+  item_name: string;
+  description: string;
+  expected_standard: string;
+  answer_type: string;
+  is_required: string;
+  sequence_number: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChecklistSubmissionRecord {
+  submission_id: string;
+  template_id: string;
+  work_id: string;
+  user_id: string;
+  unit_id: string;
+  scheduled_date: string;
+  submitted_at: string;
+  compliance_percentage: string;
+  total_items: string;
+  compliant_count: string;
+  non_compliant_count: string;
+  na_count: string;
+  needs_action: string;
+  status: string;
+  verified_by: string;
+  verified_at: string;
+  verifier_notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChecklistResponseRecord {
+  response_id: string;
+  submission_id: string;
+  item_id: string;
+  answer_value: string;
+  numeric_value: string;
+  text_value: string;
+  notes: string;
+  evidence_id: string;
+  follow_up_work_order_id: string;
+  needs_action: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EvidenceRecord {
+  evidence_id: string;
+  work_id: string;
+  work_order_id: string;
+  work_log_id: string;
+  checklist_submission_id: string;
+  file_name: string;
+  evidence_type: string;
+  description: string;
+  drive_file_id: string;
+  drive_file_url: string;
+  drive_url: string;
+  mime_type: string;
+  file_size: string;
+  uploaded_by: string;
+  uploaded_at: string;
+  unit_id: string;
+  status: string;
+  created_at: string;
+  created_by: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface WorkVerificationRecord {
+  verification_id: string;
+  work_id: string;
+  verifier_id: string;
+  verification_date: string;
+  result: string;
+  notes: string;
+  required_correction: string;
+  status: string;
+  created_at: string;
+}
+
+export interface WorkStatusHistoryRecord {
+  history_id: string;
+  entity_type: string;
+  entity_id: string;
+  previous_status: string;
+  new_status: string;
+  changed_by: string;
+  change_notes: string;
+  changed_at: string;
+}
+
+export interface WorkNotificationItem {
+  id: string;
+  kind:
+    | 'new_assignment'
+    | 'due_soon'
+    | 'overdue'
+    | 'rejected'
+    | 'revision_required'
+    | 'verified_completed'
+    | 'pending_verification';
+  title: string;
+  description: string;
+  entity_type: 'WORK_ASSIGNMENT' | 'WORK_ORDER' | 'CHECKLIST';
+  entity_id: string;
+  unit_id: string;
+  date: string;
+  severity: 'info' | 'warning' | 'danger' | 'success';
+}
+
+export interface WorkMonitoringDashboardPayload {
+  role: RoleCode;
+  generated_at: string;
+  kpis: {
+    total_assignments: number;
+    not_started: number;
+    in_progress: number;
+    pending: number;
+    awaiting_verification: number;
+    completed: number;
+    overdue: number;
+    completion_pct: number;
+    total_work_orders: number;
+    open_work_orders: number;
+    total_work_logs: number;
+    avg_checklist_compliance_pct: number | null;
+  };
+  charts: {
+    by_status: Array<{ status: string; count: number }>;
+    by_unit: Array<{ unit_id: string; unit_code: string; unit_name: string; total: number; completed: number; overdue: number }>;
+    completed_by_period: Array<{ period: string; count: number }>;
+    overdue_by_unit: Array<{ unit_code: string; unit_name: string; count: number }>;
+    checklist_compliance_by_unit: Array<{ unit_code: string; unit_name: string; compliance_pct: number | null; submissions: number }>;
+    work_orders_by_category: Array<{ category: string; count: number }>;
+  };
+  overdue_works: WorkAssignmentRecord[];
+  notifications: WorkNotificationItem[];
+}
+
 

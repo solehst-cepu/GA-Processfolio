@@ -13,6 +13,7 @@ import {
   DRIVE_SUBFOLDERS,
   SPREADSHEET_TITLE,
   UNIT_DRIVE_SUBFOLDERS,
+  WORK_EVIDENCE_ROOT_SUBFOLDER,
   WORKSHEET_SCHEMAS,
   type SessionInfo,
 } from '../../shared/schema';
@@ -148,7 +149,9 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
             <p className="mt-2 text-xs leading-relaxed text-slate-600">
               Membuat spreadsheet <span className="font-mono">{SPREADSHEET_TITLE}</span> (jika belum
               ada), memastikan {WORKSHEET_SCHEMAS.length} worksheet beserta header terformat rapi,
-              membuat 7 folder unit + 5 subfolder dokumen Drive, dan mengisi data awal jika tabel masih kosong.
+              membuat 7 folder unit, subfolder dokumen Drive, serta folder{' '}
+              <span className="font-mono">{WORK_EVIDENCE_ROOT_SUBFOLDER}/</span> privat, dan mengisi
+              data awal jika tabel masih kosong.
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
@@ -276,7 +279,7 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
           </h3>
           <p className="mt-1 text-xs text-slate-500">
             Seluruh worksheet terhubung menggunakan Primary ID dan Foreign ID dengan kolom audit
-            otomatis (Phase 1, Phase 2, dan Phase 3).
+            otomatis (Phase 1 sampai Phase 4).
           </p>
           <div className="mt-4 overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -340,6 +343,12 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
                 </li>
               ))}
             </ul>
+            <p className="mt-3 text-xs font-semibold text-slate-800">
+              Folder Bukti Kerja Privat (Phase 4):
+            </p>
+            <p className="mt-1 font-mono text-[11px] text-[#14532D]">
+              {WORK_EVIDENCE_ROOT_SUBFOLDER}/&lt;UNIT_FOLDER&gt;/
+            </p>
           </div>
         </div>
       </div>

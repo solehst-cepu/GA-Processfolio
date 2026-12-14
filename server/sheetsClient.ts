@@ -5,8 +5,12 @@ import {
   SPREADSHEET_TITLE,
   UNIT_DRIVE_SUBFOLDERS,
   WORKSHEET_SCHEMAS,
+  WORK_EVIDENCE_ROOT_SUBFOLDER,
+  WORK_EVIDENCE_UNIT_FOLDERS,
   type AuditLogRecord,
   type BusinessProcessRecord,
+  type ChecklistItemRecord,
+  type ChecklistTemplateRecord,
   type DocumentSettingRecord,
   type EmployeeAssignmentRecord,
   type JobDescriptionRecord,
@@ -127,10 +131,68 @@ export async function ensureAllUnitSubfolders(
   return map;
 }
 
+export function unitCodeToDriveFolderKey(unitCode?: string): string {
+  const code = String(unitCode || '').trim().toUpperCase();
+  if (code === 'SEC') return 'SECURITY';
+  if (code === 'RES') return 'RESOURCES';
+  if (code === 'DRV') return 'DRIVER_TRANSPORTATION';
+  if (code === 'IT') return 'IT';
+  if (code === 'KLM') return 'KANTIN_LAZMART';
+  if (code === 'AJS') return 'ANTAR_JEMPUT';
+  return 'GENERAL_DOCUMENTS';
+}
+
+export async function ensureWorkEvidenceStructure(
+  accessToken: string,
+  rootFolderId?: string
+): Promise<{
+  evidenceRootFolderId: string;
+  unitEvidenceFolders: Record<string, string>;
+}> {
+  const resolvedRootId =
+    rootFolderId || (await findOrCreateDriveFolder(accessToken, DRIVE_ROOT_FOLDER_NAME));
+  const evidenceRootFolderId = await findOrCreateDriveFolder(
+    accessToken,
+    WORK_EVIDENCE_ROOT_SUBFOLDER,
+    resolvedRootId
+  );
+
+  const unitEvidenceFolders: Record<string, string> = {};
+  const results = await Promise.all(
+    WORK_EVIDENCE_UNIT_FOLDERS.map(async (folderName) => {
+      const id = await findOrCreateDriveFolder(accessToken, folderName, evidenceRootFolderId);
+      return [folderName, id] as const;
+    })
+  );
+  for (const [name, id] of results) {
+    unitEvidenceFolders[name] = id;
+  }
+
+  return { evidenceRootFolderId, unitEvidenceFolders };
+}
+
+export async function resolveWorkEvidenceFolder(
+  accessToken: string,
+  unitCode?: string,
+  rootFolderId?: string
+): Promise<string> {
+  const resolvedRootId =
+    rootFolderId || (await findOrCreateDriveFolder(accessToken, DRIVE_ROOT_FOLDER_NAME));
+  const evidenceRootId = await findOrCreateDriveFolder(
+    accessToken,
+    WORK_EVIDENCE_ROOT_SUBFOLDER,
+    resolvedRootId
+  );
+  const key = unitCodeToDriveFolderKey(unitCode);
+  return findOrCreateDriveFolder(accessToken, key, evidenceRootId);
+}
+
 export async function ensureDriveStructure(accessToken: string): Promise<{
   rootFolderId: string;
   folderMap: Record<string, string>;
   subfolderMap: Record<string, Record<string, string>>;
+  evidenceRootFolderId: string;
+  evidenceFolderMap: Record<string, string>;
 }> {
   const rootFolderId = await findOrCreateDriveFolder(accessToken, DRIVE_ROOT_FOLDER_NAME);
   const folderMap: Record<string, string> = {};
@@ -142,7 +204,15 @@ export async function ensureDriveStructure(accessToken: string): Promise<{
     subfolderMap[sub.key] = await ensureAllUnitSubfolders(accessToken, id);
   }
 
-  return { rootFolderId, folderMap, subfolderMap };
+  const evidenceStruct = await ensureWorkEvidenceStructure(accessToken, rootFolderId);
+
+  return {
+    rootFolderId,
+    folderMap,
+    subfolderMap,
+    evidenceRootFolderId: evidenceStruct.evidenceRootFolderId,
+    evidenceFolderMap: evidenceStruct.unitEvidenceFolders,
+  };
 }
 
 export function sanitizeDriveFileName(fileName: string): string {
@@ -272,6 +342,14 @@ export async function moveDriveFileToFolder(
   await googleFetch(`${DRIVE_BASE}/${encodeURIComponent(driveFileId)}?${qs.toString()}`, accessToken, {
     method: 'PATCH',
     body: JSON.stringify({}),
+  });
+}
+
+export async function trashDriveFile(accessToken: string, driveFileId: string): Promise<void> {
+  if (!driveFileId) return;
+  await googleFetch(`${DRIVE_BASE}/${encodeURIComponent(driveFileId)}`, accessToken, {
+    method: 'PATCH',
+    body: JSON.stringify({ trashed: true }),
   });
 }
 
@@ -1266,6 +1344,74 @@ export async function initializeDatabaseAndDrive(
       }
     }
 
+    if ((currentData['CHECKLIST_TEMPLATES'] ?? []).length === 0) {
+      const sampleTpl: ChecklistTemplateRecord[] = [
+        {
+          template_id: 'CHK-0001',
+          title: 'Contoh Template Checklist: Patroli & Kontrol Akses Harian Security',
+          unit_id: 'UNT-0001',
+          sop_id: 'SOP-0001',
+          frequency: 'Harian',
+          assigned_user_id: 'USR-0009',
+          scheduled_info: 'Setiap awal & akhir shift (07:00 & 17:00)',
+          description: 'Contoh template checklist operasional yang terhubung dengan SOP-LAZ-GA-SEC-001.',
+          is_active: 'true',
+          created_by: actorEmail,
+          created_at: now,
+          updated_at: now,
+        },
+      ];
+      seedPayloads.push({
+        sheet: 'CHECKLIST_TEMPLATES',
+        rows: sampleTpl as unknown as Record<string, unknown>[],
+      });
+
+      if ((currentData['CHECKLIST_ITEMS'] ?? []).length === 0) {
+        const sampleChkItems: ChecklistItemRecord[] = [
+          {
+            item_id: 'CHKI-0001',
+            template_id: 'CHK-0001',
+            item_name: 'Kesiapan Pos Gerbang & Buku Tamu Digital',
+            description: 'Pastikan perangkat buku tamu, kartu Visitor Pass, dan interkom aktif.',
+            expected_standard: 'Semua perangkat menyala, nomor kartu lengkap 1-20.',
+            answer_type: 'Sesuai',
+            is_required: 'true',
+            sequence_number: '1',
+            created_at: now,
+            updated_at: now,
+          },
+          {
+            item_id: 'CHKI-0002',
+            template_id: 'CHK-0001',
+            item_name: 'Kondisi CCTV & Lampu Penerangan Perimeter',
+            description: 'Periksa monitor CCTV gerbang utama dan area parkir.',
+            expected_standard: 'Seluruh kamera menampilkan gambar jelas tanpa gangguan.',
+            answer_type: 'Sesuai',
+            is_required: 'true',
+            sequence_number: '2',
+            created_at: now,
+            updated_at: now,
+          },
+          {
+            item_id: 'CHKI-0003',
+            template_id: 'CHK-0001',
+            item_name: 'Jumlah Kartu Visitor Pass Tersedia',
+            description: 'Hitung sisa kartu Visitor Pass aktif di laci pos utama.',
+            expected_standard: 'Minimal 15 kartu tersedia saat awal shift.',
+            answer_type: 'Angka atau Kuantitas',
+            is_required: 'true',
+            sequence_number: '3',
+            created_at: now,
+            updated_at: now,
+          },
+        ];
+        seedPayloads.push({
+          sheet: 'CHECKLIST_ITEMS',
+          rows: sampleChkItems as unknown as Record<string, unknown>[],
+        });
+      }
+    }
+
     const seedValueData: Array<{ range: string; values: string[][] }> = [];
 
     for (const payload of seedPayloads) {
@@ -1312,7 +1458,7 @@ export async function initializeDatabaseAndDrive(
 }
 
 const migratedSpreadsheets = new Set<string>();
-const SCHEMA_MIGRATION_VERSION = 'v3_phase3';
+const SCHEMA_MIGRATION_VERSION = 'v4_phase4';
 
 export async function ensurePhase2Migration(
   accessToken: string,
@@ -1422,10 +1568,10 @@ export async function ensurePhase2Migration(
         actorUserId: 'SYSTEM',
         actorEmail,
         actorRole: 'SUPER_ADMIN',
-        action: 'MIGRATE_PHASE3_SCHEMA',
+        action: 'MIGRATE_PHASE4_SCHEMA',
         entityType: 'SYSTEM',
         entityId: spreadsheetId,
-        summary: `Migrasi skema Phase 3 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
+        summary: `Migrasi skema Phase 4 selesai (${missingSheets.length} sheet baru, ${headerUpdates.length} header diperbarui)`,
       }).catch(() => undefined);
     }
 

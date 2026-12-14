@@ -332,10 +332,34 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: getWorkLogs(caller, payload) });
       case 'createWorkLog':
         return jsonResponse_({ ok: true, data: createWorkLog(caller, payload) });
+      case 'submitWorkLog':
+        return jsonResponse_({ ok: true, data: submitWorkLog(caller, payload) });
       case 'verifyWorkLog':
         return jsonResponse_({ ok: true, data: verifyWorkLog(caller, payload) });
       case 'uploadEvidence':
         return jsonResponse_({ ok: true, data: uploadEvidence(caller, payload) });
+      case 'createWorkAssignment':
+        return jsonResponse_({ ok: true, data: createWorkAssignment(caller, payload) });
+      case 'updateWorkAssignment':
+        return jsonResponse_({ ok: true, data: updateWorkAssignment(caller, payload) });
+      case 'acceptWorkAssignment':
+        return jsonResponse_({ ok: true, data: acceptWorkAssignment(caller, payload) });
+      case 'submitWorkAssignment':
+        return jsonResponse_({ ok: true, data: submitWorkAssignment(caller, payload) });
+      case 'createWorkOrder':
+        return jsonResponse_({ ok: true, data: createWorkOrder(caller, payload) });
+      case 'updateWorkOrder':
+        return jsonResponse_({ ok: true, data: updateWorkOrder(caller, payload) });
+      case 'createChecklistTemplate':
+        return jsonResponse_({ ok: true, data: createChecklistTemplate(caller, payload) });
+      case 'submitChecklist':
+        return jsonResponse_({ ok: true, data: submitChecklist(caller, payload) });
+      case 'verifyWorkAssignment':
+        return jsonResponse_({ ok: true, data: verifyWorkAssignment(caller, payload) });
+      case 'rejectWorkAssignment':
+        return jsonResponse_({ ok: true, data: rejectWorkAssignment(caller, payload) });
+      case 'getWorkMonitoringSummary':
+        return jsonResponse_({ ok: true, data: getWorkMonitoringSummary(caller, payload) });
       case 'createEvaluation':
         return jsonResponse_({ ok: true, data: createEvaluation(caller, payload) });
       case 'createImprovementAction':
@@ -1294,33 +1318,73 @@ function saveKPIRealization(caller, payload) {
   return rec;
 }
 
+function calcWorkDurationMinutes_(startStr, endStr) {
+  if (!startStr || !endStr) return '0';
+  var sm = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(startStr).trim());
+  var em = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(endStr).trim());
+  if (!sm || !em) throw new Error('Format waktu harus HH:mm.');
+  var sMin = parseInt(sm[1], 10) * 60 + parseInt(sm[2], 10);
+  var eMin = parseInt(em[1], 10) * 60 + parseInt(em[2], 10);
+  if (eMin < sMin) throw new Error('Waktu selesai tidak boleh lebih awal dari waktu mulai.');
+  return String(eMin - sMin);
+}
+
 function getWorkLogs(caller) {
   var rows = readSheetAsObjects_('WORK_LOGS');
   if (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER') return rows;
   if (caller.role === 'UNIT_HEAD') return rows.filter(function (r) { return r.unit_id === caller.unitId; });
-  return rows.filter(function (r) { return r.staff_user_id === caller.user.user_id; });
+  return rows.filter(function (r) {
+    return r.staff_user_id === caller.user.user_id || r.user_id === caller.user.user_id;
+  });
 }
 
 function createWorkLog(caller, payload) {
   var now = new Date().toISOString();
   var id = 'WRK-' + Date.now();
+  var unitId = (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER')
+    ? (payload.unit_id || caller.unitId)
+    : caller.unitId;
+  var durationMinutes = (payload.start_time && payload.end_time)
+    ? calcWorkDurationMinutes_(payload.start_time, payload.end_time)
+    : String(payload.duration_minutes || '0');
   var rec = Object.assign({}, payload, {
     work_log_id: id,
-    unit_id: caller.unitId,
+    unit_id: unitId,
+    user_id: caller.user.user_id,
     staff_user_id: caller.user.user_id,
+    duration_minutes: durationMinutes,
+    status: payload.submit ? 'Submitted' : (payload.status || 'Draft'),
+    submitted_at: payload.submit ? now : '',
     created_at: now,
     created_by: caller.email,
     updated_at: now,
     updated_by: caller.email,
   });
   appendObject_('WORK_LOGS', rec);
-  writeAudit_(caller, 'CREATE_WORK_LOG', 'WORK_LOG', id, caller.unitId, 'Buat work log ' + rec.title);
+  writeAudit_(caller, 'CREATE_WORK_LOG', 'WORK_LOG', id, unitId, 'Buat work log ' + rec.title);
   return rec;
 }
 
+function submitWorkLog(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_LOGS').filter(function (r) {
+    return r.work_log_id === payload.work_log_id;
+  })[0];
+  if (!existing) throw new Error('Work Log tidak ditemukan.');
+  if (existing.user_id !== caller.user.user_id && existing.staff_user_id !== caller.user.user_id && caller.role === 'STAFF') {
+    throw new Error('Akses ditolak.');
+  }
+  var now = new Date().toISOString();
+  return updateObjectById_('WORK_LOGS', 'work_log_id', payload.work_log_id, {
+    status: 'Submitted',
+    submitted_at: now,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+}
+
 function verifyWorkLog(caller, payload) {
-  if (caller.role !== 'UNIT_HEAD' && caller.role !== 'SUPER_ADMIN') {
-    throw new Error('Hanya Unit Head atau Super Admin yang dapat memverifikasi.');
+  if (caller.role !== 'UNIT_HEAD' && caller.role !== 'GA_MANAGER' && caller.role !== 'SUPER_ADMIN') {
+    throw new Error('Hanya Unit Head, GA Manager, atau Super Admin yang dapat memverifikasi.');
   }
   var now = new Date().toISOString();
   return updateObjectById_('WORK_LOGS', 'work_log_id', payload.work_log_id, {
@@ -1333,21 +1397,302 @@ function verifyWorkLog(caller, payload) {
   });
 }
 
+function resolveWorkEvidenceUnitFolder_(unitId) {
+  var unitMap = { SEC: 'SECURITY', RES: 'RESOURCES', DRV: 'DRIVER_TRANSPORTATION', IT: 'IT', KLM: 'KANTIN_LAZMART', AJS: 'ANTAR_JEMPUT' };
+  var units = readSheetAsObjects_('UNITS', true);
+  var unitCode = 'GEN';
+  for (var i = 0; i < units.length; i++) {
+    if (units[i].unit_id === unitId) { unitCode = units[i].unit_code || 'GEN'; break; }
+  }
+  var folderName = unitMap[unitCode] || 'GENERAL_DOCUMENTS';
+  var rootIter = DriveApp.getFoldersByName('LAZUARDI_GA_PROCESSFOLIO');
+  var root = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder('LAZUARDI_GA_PROCESSFOLIO');
+  var weIter = root.getFoldersByName('WORK_EVIDENCE');
+  var weRoot = weIter.hasNext() ? weIter.next() : root.createFolder('WORK_EVIDENCE');
+  var uIter = weRoot.getFoldersByName(folderName);
+  return uIter.hasNext() ? uIter.next() : weRoot.createFolder(folderName);
+}
+
 function uploadEvidence(caller, payload) {
+  var unitId = (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER')
+    ? (payload.unit_id || caller.unitId)
+    : caller.unitId;
   var now = new Date().toISOString();
   var id = 'EVD-' + Date.now();
+  var driveFileId = payload.drive_file_id || '';
+  var driveUrl = payload.drive_url || '';
+  var safeName = sanitizeDriveFileName_(payload.file_name);
+  var fileSize = String(payload.file_size || '0');
+
+  if (payload.file_base64) {
+    var b64 = String(payload.file_base64).replace(/^data:[^;]+;base64,/, '');
+    var bytes = Utilities.base64Decode(b64);
+    if (bytes.length > 4 * 1024 * 1024) throw new Error('Ukuran file bukti maksimal 4 MB.');
+    var folder = resolveWorkEvidenceUnitFolder_(unitId);
+    var blob = Utilities.newBlob(bytes, payload.mime_type || 'application/octet-stream', safeName);
+    var file = folder.createFile(blob);
+    driveFileId = file.getId();
+    driveUrl = file.getUrl();
+    fileSize = String(bytes.length);
+  }
+
   var rec = Object.assign({}, payload, {
     evidence_id: id,
-    unit_id: caller.unitId,
+    unit_id: unitId,
+    file_name: safeName,
+    file_size: fileSize,
+    drive_file_id: driveFileId,
+    drive_file_url: driveUrl,
+    drive_url: driveUrl,
     uploaded_by: caller.user.user_id,
+    uploaded_at: now,
+    status: 'Aktif',
     created_at: now,
     created_by: caller.email,
     updated_at: now,
     updated_by: caller.email,
   });
+  delete rec.file_base64;
   appendObject_('EVIDENCE', rec);
-  writeAudit_(caller, 'UPLOAD_EVIDENCE', 'EVIDENCE', id, caller.unitId, 'Unggah evidence ' + rec.file_name);
+  writeAudit_(caller, 'UPLOAD_EVIDENCE', 'EVIDENCE', id, unitId, 'Unggah evidence ' + safeName);
   return rec;
+}
+
+function canManageUnitWork_(caller, unitId) {
+  if (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER') return true;
+  return caller.role === 'UNIT_HEAD' && caller.unitId === unitId;
+}
+
+function appendWorkHistory_(caller, entityType, entityId, prevStatus, newStatus, notes) {
+  appendObject_('WORK_STATUS_HISTORY', {
+    history_id: 'WHST-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+    entity_type: entityType,
+    entity_id: entityId,
+    previous_status: prevStatus || '-',
+    new_status: newStatus,
+    changed_by: caller.user.user_id,
+    change_notes: notes || '',
+    changed_at: new Date().toISOString(),
+  });
+}
+
+function createWorkAssignment(caller, payload) {
+  var unitId = (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER')
+    ? (payload.unit_id || caller.unitId)
+    : caller.unitId;
+  if (!canManageUnitWork_(caller, unitId)) throw new Error('Hanya Unit Head, GA Manager, atau Super Admin yang berhak membuat penugasan.');
+  var now = new Date().toISOString();
+  var workId = 'WRK-' + Date.now();
+  var workNum = payload.work_number || ('TASK-' + now.slice(0, 7).replace('-', '') + '-' + workId.slice(-4));
+  var rec = Object.assign({}, payload, {
+    work_id: workId,
+    work_number: workNum,
+    unit_id: unitId,
+    assigned_by: caller.user.user_id,
+    status: payload.status === 'Draft' ? 'Draft' : 'Assigned',
+    created_at: now,
+    updated_at: now,
+  });
+  appendObject_('WORK_ASSIGNMENTS', rec);
+  appendWorkHistory_(caller, 'WORK_ASSIGNMENT', workId, '-', rec.status, 'Penugasan dibuat');
+  writeAudit_(caller, 'CREATE_WORK_ASSIGNMENT', 'WORK_ASSIGNMENT', workId, unitId, 'Buat penugasan ' + rec.title);
+  return rec;
+}
+
+function updateWorkAssignment(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_ASSIGNMENTS').filter(function (w) { return w.work_id === payload.work_id; })[0];
+  if (!existing) throw new Error('Penugasan tidak ditemukan.');
+  if (!canManageUnitWork_(caller, existing.unit_id)) throw new Error('Akses ditolak.');
+  payload.updated_at = new Date().toISOString();
+  return updateObjectById_('WORK_ASSIGNMENTS', 'work_id', payload.work_id, payload);
+}
+
+function acceptWorkAssignment(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_ASSIGNMENTS').filter(function (w) { return w.work_id === payload.work_id; })[0];
+  if (!existing) throw new Error('Penugasan tidak ditemukan.');
+  var updated = updateObjectById_('WORK_ASSIGNMENTS', 'work_id', payload.work_id, {
+    status: 'Accepted',
+    updated_at: new Date().toISOString(),
+  });
+  appendWorkHistory_(caller, 'WORK_ASSIGNMENT', existing.work_id, existing.status, 'Accepted', payload.notes || 'Diterima');
+  return updated;
+}
+
+function submitWorkAssignment(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_ASSIGNMENTS').filter(function (w) { return w.work_id === payload.work_id; })[0];
+  if (!existing) throw new Error('Penugasan tidak ditemukan.');
+  var updated = updateObjectById_('WORK_ASSIGNMENTS', 'work_id', payload.work_id, {
+    status: 'Submitted',
+    updated_at: new Date().toISOString(),
+  });
+  appendWorkHistory_(caller, 'WORK_ASSIGNMENT', existing.work_id, existing.status, 'Submitted', payload.notes || 'Diajukan untuk verifikasi');
+  writeAudit_(caller, 'SUBMIT_WORK_ASSIGNMENT', 'WORK_ASSIGNMENT', existing.work_id, existing.unit_id, 'Ajukan verifikasi ' + existing.work_number);
+  return updated;
+}
+
+function createWorkOrder(caller, payload) {
+  var now = new Date().toISOString();
+  var woId = 'WO-' + Date.now();
+  var ticket = payload.ticket_number || ('WO-' + now.slice(0, 7).replace('-', '') + '-' + woId.slice(-4));
+  var rec = Object.assign({}, payload, {
+    work_order_id: woId,
+    ticket_number: ticket,
+    report_date: payload.report_date || now.slice(0, 10),
+    reporter_id: caller.user.user_id,
+    unit_id: payload.unit_id || caller.unitId,
+    status: 'Reported',
+    created_at: now,
+    updated_at: now,
+  });
+  appendObject_('WORK_ORDERS', rec);
+  appendWorkHistory_(caller, 'WORK_ORDER', woId, '-', 'Reported', 'Tiket ' + ticket + ' dibuat');
+  writeAudit_(caller, 'CREATE_WORK_ORDER', 'WORK_ORDER', woId, rec.unit_id, 'Buat Work Order ' + ticket);
+  return rec;
+}
+
+function updateWorkOrder(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_ORDERS').filter(function (w) { return w.work_order_id === payload.work_order_id; })[0];
+  if (!existing) throw new Error('Work Order tidak ditemukan.');
+  if (payload.status === 'Pending' && !payload.pending_reason) {
+    throw new Error('Alasan penundaan wajib diisi untuk status Pending.');
+  }
+  payload.updated_at = new Date().toISOString();
+  var updated = updateObjectById_('WORK_ORDERS', 'work_order_id', payload.work_order_id, payload);
+  if (payload.status && payload.status !== existing.status) {
+    appendWorkHistory_(caller, 'WORK_ORDER', existing.work_order_id, existing.status, payload.status, payload.pending_reason || payload.resolution_notes || '');
+  }
+  return updated;
+}
+
+function createChecklistTemplate(caller, payload) {
+  var unitId = (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER')
+    ? (payload.unit_id || caller.unitId)
+    : caller.unitId;
+  if (!canManageUnitWork_(caller, unitId)) throw new Error('Akses ditolak.');
+  var now = new Date().toISOString();
+  var tplId = 'CHK-' + Date.now();
+  var rec = Object.assign({}, payload, {
+    template_id: tplId,
+    unit_id: unitId,
+    is_active: 'true',
+    created_by: caller.user.user_id,
+    created_at: now,
+    updated_at: now,
+  });
+  appendObject_('CHECKLIST_TEMPLATES', rec);
+  return rec;
+}
+
+function submitChecklist(caller, payload) {
+  var responses = payload.responses || [];
+  var c = 0; var nc = 0; var na = 0;
+  for (var i = 0; i < responses.length; i++) {
+    if (responses[i].answer_value === 'Sesuai') c++;
+    else if (responses[i].answer_value === 'Tidak Sesuai') {
+      if (!responses[i].notes) throw new Error('Catatan temuan wajib diisi untuk item Tidak Sesuai.');
+      nc++;
+    } else if (responses[i].answer_value === 'Tidak Berlaku') na++;
+  }
+  var pct = (c + nc) > 0 ? String(Math.round((c / (c + nc)) * 1000) / 10) : 'N/A';
+  var now = new Date().toISOString();
+  var subId = 'CHKS-' + Date.now();
+  var sub = {
+    submission_id: subId,
+    template_id: payload.template_id,
+    work_id: payload.work_id || '',
+    user_id: caller.user.user_id,
+    unit_id: payload.unit_id || caller.unitId,
+    scheduled_date: payload.scheduled_date || now.slice(0, 10),
+    submitted_at: now,
+    compliance_percentage: pct,
+    total_items: String(responses.length),
+    compliant_count: String(c),
+    non_compliant_count: String(nc),
+    na_count: String(na),
+    needs_action: nc > 0 ? 'true' : 'false',
+    status: 'Submitted',
+    created_at: now,
+    updated_at: now,
+  };
+  appendObject_('CHECKLIST_SUBMISSIONS', sub);
+  responses.forEach(function (r, idx) {
+    appendObject_('CHECKLIST_RESPONSES', Object.assign({}, r, {
+      response_id: 'CHKR-' + Date.now() + '-' + idx,
+      submission_id: subId,
+      needs_action: r.answer_value === 'Tidak Sesuai' ? 'true' : 'false',
+      created_at: now,
+      updated_at: now,
+    }));
+  });
+  appendWorkHistory_(caller, 'CHECKLIST', subId, '-', 'Submitted', 'Kepatuhan: ' + pct);
+  return sub;
+}
+
+function verifyWorkAssignment(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_ASSIGNMENTS').filter(function (w) { return w.work_id === payload.work_id; })[0];
+  if (!existing) throw new Error('Penugasan tidak ditemukan.');
+  if (!canManageUnitWork_(caller, existing.unit_id)) throw new Error('Akses verifikasi ditolak.');
+  if (existing.responsible_user_id === caller.user.user_id && caller.role !== 'SUPER_ADMIN') {
+    throw new Error('Penanggung jawab tidak dapat memverifikasi pekerjaannya sendiri.');
+  }
+  var now = new Date().toISOString();
+  appendObject_('WORK_VERIFICATIONS', {
+    verification_id: 'VER-' + Date.now(),
+    work_id: existing.work_id,
+    verifier_id: caller.user.user_id,
+    verification_date: now,
+    result: 'Approved',
+    notes: payload.notes || '',
+    required_correction: '',
+    status: 'Aktif',
+    created_at: now,
+  });
+  var updated = updateObjectById_('WORK_ASSIGNMENTS', 'work_id', existing.work_id, { status: 'Completed', updated_at: now });
+  appendWorkHistory_(caller, 'WORK_ASSIGNMENT', existing.work_id, existing.status, 'Completed', payload.notes || 'Diverifikasi');
+  writeAudit_(caller, 'VERIFY_WORK_APPROVED', 'WORK_ASSIGNMENT', existing.work_id, existing.unit_id, 'Verifikasi selesai ' + existing.work_number);
+  return updated;
+}
+
+function rejectWorkAssignment(caller, payload) {
+  var existing = readSheetAsObjects_('WORK_ASSIGNMENTS').filter(function (w) { return w.work_id === payload.work_id; })[0];
+  if (!existing) throw new Error('Penugasan tidak ditemukan.');
+  if (!canManageUnitWork_(caller, existing.unit_id)) throw new Error('Akses verifikasi ditolak.');
+  if (!payload.notes && !payload.required_correction) throw new Error('Catatan atau instruksi perbaikan wajib diisi.');
+  var now = new Date().toISOString();
+  var isRevision = payload.result === 'Revision Required';
+  var nextStatus = isRevision ? 'In Progress' : 'Rejected';
+  appendObject_('WORK_VERIFICATIONS', {
+    verification_id: 'VER-' + Date.now(),
+    work_id: existing.work_id,
+    verifier_id: caller.user.user_id,
+    verification_date: now,
+    result: isRevision ? 'Revision Required' : 'Rejected',
+    notes: payload.notes || '',
+    required_correction: payload.required_correction || '',
+    status: 'Aktif',
+    created_at: now,
+  });
+  var updated = updateObjectById_('WORK_ASSIGNMENTS', 'work_id', existing.work_id, { status: nextStatus, updated_at: now });
+  appendWorkHistory_(caller, 'WORK_ASSIGNMENT', existing.work_id, existing.status, nextStatus, payload.required_correction || payload.notes);
+  return updated;
+}
+
+function getWorkMonitoringSummary(caller) {
+  var isCross = caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER';
+  var works = readSheetAsObjects_('WORK_ASSIGNMENTS').filter(function (w) {
+    if (isCross) return true;
+    if (caller.role === 'UNIT_HEAD') return w.unit_id === caller.unitId;
+    return w.responsible_user_id === caller.user.user_id;
+  });
+  var orders = readSheetAsObjects_('WORK_ORDERS').filter(function (o) {
+    return isCross || o.unit_id === caller.unitId;
+  });
+  return {
+    total_assignments: works.length,
+    completed: works.filter(function (w) { return w.status === 'Completed'; }).length,
+    in_progress: works.filter(function (w) { return w.status === 'In Progress'; }).length,
+    open_work_orders: orders.filter(function (o) { return o.status !== 'Closed' && o.status !== 'Verified'; }).length,
+  };
 }
 
 function createEvaluation(caller, payload) {

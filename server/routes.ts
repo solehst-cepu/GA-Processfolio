@@ -18,6 +18,8 @@ import {
   type UnitRecord,
   type UnitSummaryMetric,
   type UserRecord,
+  type WorkAssignmentRecord,
+  type WorkOrderRecord,
 } from '../shared/schema.ts';
 import {
   getPublicPortalSummary,
@@ -48,6 +50,7 @@ import {
   writeAuditLog,
 } from './sheetsClient.ts';
 import { registerPhase3Routes } from './phase3Routes.ts';
+import { registerPhase4Routes } from './phase4Routes.ts';
 
 interface AuthContext {
   accessToken: string;
@@ -192,6 +195,8 @@ async function requireRegisteredUser(req: Request, res: Response, next: NextFunc
       });
       return;
     }
+    sendRouteError(res, err, 'Gagal menyinkronkan skema Google Sheets.');
+    return;
   }
   next();
 }
@@ -418,6 +423,8 @@ export function createApiRouter(): Router {
         'KPI_INDICATORS',
         'KPI_REALIZATIONS',
         'WORK_LOGS',
+        'WORK_ASSIGNMENTS',
+        'WORK_ORDERS',
         'IMPROVEMENT_ACTIONS',
         'AUDIT_LOGS',
       ]);
@@ -432,6 +439,8 @@ export function createApiRouter(): Router {
       const docSettings = data['DOCUMENT_SETTINGS'] ?? [];
       const allKpiReal = data['KPI_REALIZATIONS'] ?? [];
       const allWorkLogs = data['WORK_LOGS'] ?? [];
+      const allWorkAssignments = (data['WORK_ASSIGNMENTS'] ?? []) as unknown as WorkAssignmentRecord[];
+      const allWorkOrders = (data['WORK_ORDERS'] ?? []) as unknown as WorkOrderRecord[];
       const allImprovements = data['IMPROVEMENT_ACTIONS'] ?? [];
       const allAuditLogs = (data['AUDIT_LOGS'] ?? []) as unknown as AuditLogRecord[];
 
@@ -480,14 +489,40 @@ export function createApiRouter(): Router {
       const scopedWorkLogs = allWorkLogs.filter((w) => {
         if (!scopedUnitIds.has(w.unit_id)) return false;
         if (ctx.role === 'STAFF') {
-          return w.staff_user_id === ctx.userRecord!.user_id || w.unit_id === ctx.unitId;
+          const staffId = w.staff_user_id || w.user_id || '';
+          return staffId === ctx.userRecord!.user_id || w.unit_id === ctx.unitId;
         }
         return true;
       });
 
-      const overdueTasks = scopedWorkLogs.filter(
-        (w) => w.status === 'Pending' || w.status === 'Not Started' || w.status === 'Rejected'
+      const todayDate = new Date().toISOString().slice(0, 10);
+      const scopedAssignments = allWorkAssignments.filter((w) => {
+        if (!scopedUnitIds.has(w.unit_id) || w.status === 'Cancelled') return false;
+        if (ctx.role === 'STAFF') {
+          return w.responsible_user_id === ctx.userRecord!.user_id || w.unit_id === ctx.unitId;
+        }
+        return true;
+      });
+      const scopedWorkOrders = allWorkOrders.filter((o) => {
+        if (!scopedUnitIds.has(o.unit_id)) return false;
+        if (ctx.role === 'STAFF') {
+          return (
+            o.assigned_user_id === ctx.userRecord!.user_id ||
+            o.reporter_id === ctx.userRecord!.user_id ||
+            o.unit_id === ctx.unitId
+          );
+        }
+        return true;
+      });
+
+      const overdueAssignmentCount = scopedAssignments.filter(
+        (w) => w.due_date && w.due_date.slice(0, 10) < todayDate && w.status !== 'Completed'
       ).length;
+
+      const overdueTasks =
+        scopedWorkLogs.filter(
+          (w) => w.status === 'Pending' || w.status === 'Not Started' || w.status === 'Rejected'
+        ).length + overdueAssignmentCount;
 
       const openImprovements = allImprovements.filter(
         (i) => scopedUnitIds.has(i.unit_id) && i.completion_status !== 'Completed' && i.completion_status !== 'Closed'
@@ -535,8 +570,18 @@ export function createApiRouter(): Router {
               )
             : 0;
         const uWorks = allWorkLogs.filter((w) => w.unit_id === u.unit_id);
-        const uOpenWorks = uWorks.filter((w) => w.status !== 'Completed' && w.status !== 'Verified').length;
-        const uVerifyWorks = uWorks.filter((w) => w.status === 'Submitted').length;
+        const uAssignments = allWorkAssignments.filter(
+          (w) => w.unit_id === u.unit_id && w.status !== 'Cancelled'
+        );
+        const uOrders = allWorkOrders.filter((o) => o.unit_id === u.unit_id);
+        const uOpenWorks =
+          uWorks.filter((w) => w.status !== 'Completed' && w.status !== 'Verified').length +
+          uAssignments.filter((w) => w.status !== 'Completed').length +
+          uOrders.filter((o) => !['Verified', 'Closed'].includes(o.status)).length;
+        const uVerifyWorks =
+          uWorks.filter((w) => w.status === 'Submitted').length +
+          uAssignments.filter((w) => ['Submitted', 'Under Verification'].includes(w.status)).length +
+          uOrders.filter((o) => o.status === 'Submitted').length;
 
         const headUser = userById.get(u.head_user_id);
 
@@ -581,6 +626,14 @@ export function createApiRouter(): Router {
         const key = w.status || 'Not Started';
         workDistMap.set(key, (workDistMap.get(key) ?? 0) + 1);
       }
+      for (const a of scopedAssignments) {
+        const key = a.status || 'Assigned';
+        workDistMap.set(key, (workDistMap.get(key) ?? 0) + 1);
+      }
+      for (const o of scopedWorkOrders) {
+        const key = o.status || 'Reported';
+        workDistMap.set(key, (workDistMap.get(key) ?? 0) + 1);
+      }
       const workStatusDistribution = Array.from(workDistMap.entries()).map(([status, count]) => ({
         status,
         count,
@@ -589,16 +642,22 @@ export function createApiRouter(): Router {
       const recentWorkLogs = [...scopedWorkLogs]
         .sort((a, b) => (b.updated_at || b.work_date).localeCompare(a.updated_at || a.work_date))
         .slice(0, 8)
-        .map((w) => ({
-          work_log_id: w.work_log_id,
-          unit_id: w.unit_id,
-          unit_name: unitById.get(w.unit_id)?.unit_name || w.unit_id,
-          title: w.title,
-          staff_name: userById.get(w.staff_user_id)?.full_name || w.staff_user_id,
-          work_date: w.work_date,
-          status: w.status,
-          result_summary: w.result_summary,
-        }));
+        .map((w) => {
+          const staffId = w.staff_user_id || w.user_id || '';
+          const fallbackTitle = w.activity_description
+            ? w.activity_description.slice(0, 90)
+            : 'Log Pekerjaan';
+          return {
+            work_log_id: w.work_log_id,
+            unit_id: w.unit_id,
+            unit_name: unitById.get(w.unit_id)?.unit_name || w.unit_id,
+            title: w.title || fallbackTitle,
+            staff_name: userById.get(staffId)?.full_name || staffId || '-',
+            work_date: w.work_date,
+            status: w.status,
+            result_summary: w.result_summary || w.result || '',
+          };
+        });
 
       const recentAudits = [...allAuditLogs]
         .filter((log) => isCrossUnitRole || !log.unit_id || log.unit_id === ctx.unitId)
@@ -2626,6 +2685,12 @@ export function createApiRouter(): Router {
   });
 
   registerPhase3Routes(router, {
+    requireGoogleAuth,
+    requireRegisteredUser,
+    sendRouteError,
+  });
+
+  registerPhase4Routes(router, {
     requireGoogleAuth,
     requireRegisteredUser,
     sendRouteError,

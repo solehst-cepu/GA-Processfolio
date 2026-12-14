@@ -223,12 +223,26 @@ const FlowchartWorkspace: React.FC<ProcessFlowchartViewProps> = ({
         setProcessSteps(res.steps);
         if (res.flowchart) {
           setFlowchartVersion(res.flowchart.version || '1.0');
-          const parsedNodes = JSON.parse(res.flowchart.nodes_json || '[]') as Node<FlowNodeData>[];
-          const parsedEdges = (JSON.parse(res.flowchart.edges_json || '[]') as Edge[]).map((e) => ({
-            ...e,
-            markerEnd: e.markerEnd ?? { type: MarkerType.ArrowClosed, color: '#14532D' },
-            style: e.style ?? { stroke: '#14532D', strokeWidth: 2 },
-          }));
+          let parsedNodes: Node<FlowNodeData>[] = [];
+          let parsedEdges: Edge[] = [];
+          try {
+            const rawNodes = JSON.parse(res.flowchart.nodes_json || '[]');
+            parsedNodes = Array.isArray(rawNodes) ? (rawNodes as Node<FlowNodeData>[]) : [];
+          } catch {
+            parsedNodes = [];
+          }
+          try {
+            const rawEdges = JSON.parse(res.flowchart.edges_json || '[]');
+            parsedEdges = Array.isArray(rawEdges)
+              ? (rawEdges as Edge[]).map((e) => ({
+                  ...e,
+                  markerEnd: e.markerEnd ?? { type: MarkerType.ArrowClosed, color: '#14532D' },
+                  style: e.style ?? { stroke: '#14532D', strokeWidth: 2 },
+                }))
+              : [];
+          } catch {
+            parsedEdges = [];
+          }
           setNodes(parsedNodes);
           setEdges(parsedEdges);
           try {
