@@ -9,10 +9,12 @@ import {
   ClipboardCheck,
   Compass,
   Cpu,
+  ExternalLink,
   FileCheck2,
   FileSpreadsheet,
   FolderCheck,
   GitBranch,
+  Globe,
   LayoutDashboard,
   Mail,
   Menu,
@@ -23,6 +25,7 @@ import {
   TrendingUp,
   Truck,
   Utensils,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -46,7 +49,69 @@ interface UnitDetailInfo {
   scope: string[];
   keyProcesses: string[];
   kpiFocus: string;
+  portalName: string;
+  portalUrl: string;
 }
+
+interface RunningUnitPortal {
+  code: string;
+  unitName: string;
+  portalLabel: string;
+  description: string;
+  url: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const RUNNING_UNIT_PORTALS: RunningUnitPortal[] = [
+  {
+    code: '01',
+    unitName: 'Resources',
+    portalLabel: 'Resources System',
+    description: 'Portal pengelolaan inventaris aset, pengadaan barang, seragam, dan pemeliharaan sarana prasarana.',
+    url: 'https://resources-system-new.vercel.app/',
+    icon: Package,
+  },
+  {
+    code: '02',
+    unitName: 'Driver & Transportasi',
+    portalLabel: 'Transportation Management System',
+    description: 'Portal penjadwalan armada dinas, tugas driver, inspeksi kendaraan, dan kontrol operasional transportasi.',
+    url: 'https://transportation-management-system-beta.vercel.app',
+    icon: Truck,
+  },
+  {
+    code: '03',
+    unitName: 'IT',
+    portalLabel: 'LazDesk IT Portal',
+    description: 'Portal helpdesk layanan teknologi informasi, pelaporan kendala perangkat, jaringan, dan sistem sekolah.',
+    url: 'https://lazdesk.site/login.php',
+    icon: Cpu,
+  },
+  {
+    code: '04',
+    unitName: 'Security',
+    portalLabel: 'LSMS Lazuardi Security',
+    description: 'Lazuardi Security Management System untuk kontrol patroli, buku tamu, laporan shift, dan keamanan kampus.',
+    url: 'https://lsms-lazuardi.vercel.app/',
+    icon: Shield,
+  },
+  {
+    code: '05',
+    unitName: 'Lazmart & Antar Jemput',
+    portalLabel: 'Lazmart & Antar Jemput Portal',
+    description: 'Portal operasional layanan ritel Lazmart, transaksi unit usaha sekolah, dan manajemen antar jemput siswa.',
+    url: 'https://lazmart.vercel.app/',
+    icon: Bus,
+  },
+  {
+    code: '06',
+    unitName: 'Budgeting GA',
+    portalLabel: 'APBS Tracker 2026–2027',
+    description: 'Portal perencanaan, pemantauan anggaran, dan realisasi APBS General Affairs periode 2026–2027.',
+    url: 'https://apbs-tracker-2026-2027.vercel.app/',
+    icon: Wallet,
+  },
+];
 
 const GA_UNITS: UnitDetailInfo[] = [
   {
@@ -57,6 +122,8 @@ const GA_UNITS: UnitDetailInfo[] = [
     scope: ['Pengamanan gerbang & area kampus 24 jam', 'Registrasi & kontrol akses tamu', 'Patroli berkala & tanggap darurat'],
     keyProcesses: ['Kontrol Akses Tamu & Kendaraan', 'Patroli Keamanan Terjadwal', 'Penanganan Insiden & Evakuasi'],
     kpiFocus: '100% Kepatuhan Patroli Shift & Zero Security Incident',
+    portalName: 'LSMS Lazuardi Security',
+    portalUrl: 'https://lsms-lazuardi.vercel.app/',
   },
   {
     id: 'resources',
@@ -66,6 +133,8 @@ const GA_UNITS: UnitDetailInfo[] = [
     scope: ['Inventarisasi aset & perlengkapan sekolah', 'Pengelolaan seragam & logistik', 'Pemeliharaan preventif sarana prasarana'],
     keyProcesses: ['Pemeliharaan Preventif Sarana Kelas', 'Permintaan & Distribusi Logistik', 'Stock Opname Aset Berkala'],
     kpiFocus: 'SLA Perbaikan Sarana <= 24 Jam & Akurasi Inventaris >= 98%',
+    portalName: 'Resources System',
+    portalUrl: 'https://resources-system-new.vercel.app/',
   },
   {
     id: 'driver',
@@ -75,6 +144,8 @@ const GA_UNITS: UnitDetailInfo[] = [
     scope: ['Operasional armada dinas sekolah', 'Penjadwalan tugas driver', 'Inspeksi kelaikan & servis kendaraan'],
     keyProcesses: ['Inspeksi Pra-Jalan Armada', 'Penjadwalan Perjalanan Dinas', 'Perawatan Berkala & Kontrol BBM'],
     kpiFocus: '100% Kesiapan Armada & Nol Insiden Keselamatan Jalan',
+    portalName: 'Transportation Management System',
+    portalUrl: 'https://transportation-management-system-beta.vercel.app',
   },
   {
     id: 'it',
@@ -84,6 +155,8 @@ const GA_UNITS: UnitDetailInfo[] = [
     scope: ['Jaringan Wi-Fi & konektivitas kampus', 'Perangkat ajar kelas & lab komputer', 'Helpdesk TIK guru, staf, dan siswa'],
     keyProcesses: ['Penanganan Tiket Helpdesk TIK', 'Pemeliharaan Jaringan & Server', 'Backup Data & Keamanan Sistem'],
     kpiFocus: 'Uptime Jaringan >= 99% & Resolusi Tiket Tepat SLA',
+    portalName: 'LazDesk IT Portal',
+    portalUrl: 'https://lazdesk.site/login.php',
   },
   {
     id: 'kantin',
@@ -93,6 +166,8 @@ const GA_UNITS: UnitDetailInfo[] = [
     scope: ['Layanan konsumsi sehat siswa & staf', 'Pengawasan sanitasi & keamanan pangan', 'Operasional ritel & stok Lazmart'],
     keyProcesses: ['Audit Higienitas Kantin Harian', 'Penerimaan Bahan & Kontrol FIFO', 'Rekap Transaksi & Stok Lazmart'],
     kpiFocus: 'Skor Audit Kebersihan >= 95 & Ketersediaan Stok Utama',
+    portalName: 'Lazmart Portal',
+    portalUrl: 'https://lazmart.vercel.app/',
   },
   {
     id: 'antar-jemput',
@@ -102,6 +177,8 @@ const GA_UNITS: UnitDetailInfo[] = [
     scope: ['Koordinasi rute shuttle siswa', 'Absensi naik-turun siswa harian', 'Komunikasi ketepatan waktu ke orang tua'],
     keyProcesses: ['Monitoring Rute & Jadwal Jemput', 'Serah Terima Siswa di Titik Jemput', 'Evaluasi Ketepatan Waktu Armada'],
     kpiFocus: 'Ketepatan Waktu >= 95% & 100% Verifikasi Absensi Siswa',
+    portalName: 'Lazmart & Antar Jemput Portal',
+    portalUrl: 'https://lazmart.vercel.app/',
   },
 ];
 
@@ -332,17 +409,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             LAZUARDI
           </a>
 
-          <nav className="hidden items-center gap-7 text-sm font-medium text-slate-600 md:flex" aria-label="Navigasi landing page">
-            <a
-              href="#home"
-              onClick={(e) => {
-                e.preventDefault();
-                scrollToSection('home');
-              }}
-              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              Home
-            </a>
+          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex lg:gap-7" aria-label="Navigasi landing page">
             <a
               href="#ga-units"
               onClick={(e) => {
@@ -372,6 +439,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               Struktur
+            </a>
+            <a
+              href="https://apbs-tracker-2026-2027.vercel.app/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Budgeting GA</span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
             </a>
             <a
               href="#contact"
@@ -409,11 +485,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
           <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden">
             <div className="flex flex-col space-y-1">
               {[
-                { label: 'Home', id: 'home' },
                 { label: 'GA Units', id: 'ga-units' },
                 { label: 'GA Manager', id: 'ga-manager' },
                 { label: 'Struktur', id: 'org-structure' },
-                { label: 'Contact', id: 'contact' },
               ].map((link) => (
                 <button
                   key={link.id}
@@ -424,6 +498,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                   {link.label}
                 </button>
               ))}
+              <a
+                href="https://apbs-tracker-2026-2027.vercel.app/"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                <span>Budgeting GA</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
+              </a>
+              <button
+                type="button"
+                onClick={() => scrollToSection('contact')}
+                className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                Contact
+              </button>
             </div>
           </div>
         )}
@@ -698,19 +789,101 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                       </p>
                     </div>
 
-                    <div className="mt-6 border-t border-slate-100 pt-4">
+                    <div className="mt-6 flex items-center justify-between gap-3 border-t border-slate-100 pt-4">
                       <button
                         type="button"
                         onClick={() => setSelectedUnit(unit)}
-                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#14532D] hover:text-[#166534] hover:underline underline-offset-4"
+                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#14532D] hover:text-[#166534] hover:underline underline-offset-4 whitespace-nowrap"
                       >
                         <span>View Details</span>
                         <ArrowRight className="h-4 w-4" />
                       </button>
+
+                      <a
+                        href={unit.portalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-[#14532D] hover:underline underline-offset-4 whitespace-nowrap"
+                      >
+                        <span>Buka Portal</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
                     </div>
                   </div>
                 );
               })}
+            </div>
+
+            {/* Active Unit Web Portals Directory */}
+            <div id="unit-portals" className="mt-14 border-t border-slate-200 pt-12">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <p className="text-xs font-semibold tracking-wider text-[#166534] uppercase">
+                    Live Operational Systems
+                  </p>
+                  <h3 className="mt-1.5 font-display text-2xl font-bold tracking-tight text-slate-900 [text-wrap:balance]">
+                    Portal Web Unit yang Sudah Berjalan
+                  </h3>
+                  <p className="mt-2 max-w-2xl text-sm text-slate-600">
+                    Akses langsung sistem operasional masing-masing unit General Affairs Sekolah
+                    Lazuardi yang telah aktif digunakan.
+                  </p>
+                </div>
+                <span className="font-mono text-xs font-semibold text-[#14532D] tabular-nums">
+                  {RUNNING_UNIT_PORTALS.length} Portal Aktif
+                </span>
+              </div>
+
+              <div className="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
+                {RUNNING_UNIT_PORTALS.map((portal) => {
+                  const Icon = portal.icon;
+                  return (
+                    <div
+                      key={portal.code}
+                      className="flex flex-col gap-4 p-5 transition-colors hover:bg-slate-50/70 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="flex items-start gap-4">
+                        <span className="mt-0.5 font-mono text-xs font-semibold text-slate-400 tabular-nums">
+                          {portal.code}
+                        </span>
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-[#14532D]">
+                          <Icon className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <h4 className="font-display text-base font-bold text-slate-900">
+                              {portal.unitName}
+                            </h4>
+                            <span className="text-xs text-slate-400" aria-hidden="true">
+                              ·
+                            </span>
+                            <span className="text-xs font-medium text-[#14532D]">
+                              {portal.portalLabel}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                            {portal.description}
+                          </p>
+                          <p className="mt-1.5 flex items-center gap-1.5 font-mono text-[11px] text-slate-500 break-all">
+                            <Globe className="h-3 w-3 shrink-0 text-slate-400" />
+                            <span>{portal.url}</span>
+                          </p>
+                        </div>
+                      </div>
+
+                      <a
+                        href={portal.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-2 self-start rounded-lg bg-[#14532D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#166534] sm:self-center whitespace-nowrap shrink-0"
+                      >
+                        <span>Buka Portal</span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </section>
@@ -1250,9 +1423,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                 <p className="text-[11px] font-semibold text-slate-500 uppercase">Fokus KPI Unit</p>
                 <p className="mt-1 text-xs font-semibold text-[#14532D]">{selectedUnit.kpiFocus}</p>
               </div>
+
+              <div className="rounded-lg border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] font-semibold text-slate-500 uppercase">
+                  Portal Web Unit Berjalan
+                </p>
+                <a
+                  href={selectedUnit.portalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-flex items-center gap-1.5 font-mono text-xs font-semibold text-[#14532D] hover:underline break-all"
+                >
+                  <span>{selectedUnit.portalUrl}</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                </a>
+              </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-3">
+            <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
               <button
                 type="button"
                 onClick={() => setSelectedUnit(null)}
@@ -1260,6 +1448,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               >
                 Tutup
               </button>
+              <a
+                href={selectedUnit.portalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#14532D] px-4 py-2 text-sm font-semibold text-[#14532D] hover:bg-emerald-50"
+              >
+                <span>Buka Portal Unit</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
               <button
                 type="button"
                 onClick={() => {

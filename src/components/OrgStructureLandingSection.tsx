@@ -13,15 +13,17 @@ interface OrgUnitCardData {
   name: string;
   members: string[];
   subServices?: string[];
+  portalUrl: string;
 }
 
 const LEADERSHIP_SPINE: ExecutiveNode[] = [
   { id: 'exec-1', name: 'Haidar Bagir' },
   { id: 'exec-2', role: 'Kepala Bidang Pendidikan', name: 'Lubna Assagaf' },
-  { id: 'exec-3', role: 'Wakil Kabid Pendidikan', name: 'Sayed Hyderabad' },
-  { id: 'exec-4', role: 'Deputy General Manager', name: 'Andini Fitriani' },
-  { id: 'exec-5', role: 'GA Manager', name: 'Soleh Sohibudin', highlight: 'primary' },
-  { id: 'exec-6', name: 'Team Operasional', highlight: 'coordinator' },
+  { id: 'exec-3', role: 'Wakil Kabid Pendidikan', name: 'Sayed Hyder' },
+  { id: 'exec-4', role: 'Direktur', name: 'Mustafa Kamil' },
+  { id: 'exec-5', role: 'Deputy General Manager', name: 'Andini Fitriani' },
+  { id: 'exec-6', role: 'GA Manager', name: 'Soleh Sohibudin', highlight: 'primary' },
+  { id: 'exec-7', name: 'Team Operasional', highlight: 'coordinator' },
 ];
 
 const ORG_UNITS_2026_2027: OrgUnitCardData[] = [
@@ -30,21 +32,25 @@ const ORG_UNITS_2026_2027: OrgUnitCardData[] = [
     name: 'LAZMART',
     members: ['Irwan Setiawan', 'Rita Rosita'],
     subServices: ['Kantin', 'Antar Jemput'],
+    portalUrl: 'https://lazmart.vercel.app/',
   },
   {
     id: 'driver',
     name: 'DRIVER',
     members: ['Kardi H', 'Andrean N', 'Nur Hidayat', 'Hendar', 'Ratmo', 'Endru'],
+    portalUrl: 'https://transportation-management-system-beta.vercel.app',
   },
   {
     id: 'resources',
     name: 'RESOURCES',
     members: ['Slamet A', 'Aliyas', 'Harri L'],
+    portalUrl: 'https://resources-system-new.vercel.app/',
   },
   {
     id: 'it',
     name: 'IT',
     members: ['Wahyu', 'Joko M'],
+    portalUrl: 'https://lazdesk.site/login.php',
   },
   {
     id: 'security',
@@ -61,6 +67,7 @@ const ORG_UNITS_2026_2027: OrgUnitCardData[] = [
       'Rizki M',
       'Cholil F',
     ],
+    portalUrl: 'https://lsms-lazuardi.vercel.app/',
   },
 ];
 
@@ -291,16 +298,27 @@ export const OrgStructureLandingSection: React.FC = () => {
                     </ol>
                   </div>
 
-                  {unit.subServices && unit.subServices.length > 0 && (
-                    <div className="mt-5 border-t border-slate-100 pt-3">
-                      <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-                        Sub-Layanan
-                      </p>
-                      <p className="mt-1 text-xs font-medium text-[#14532D]">
-                        {unit.subServices.join(' · ')}
-                      </p>
-                    </div>
-                  )}
+                  <div className="mt-5 space-y-3 border-t border-slate-100 pt-3">
+                    {unit.subServices && unit.subServices.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+                          Sub-Layanan
+                        </p>
+                        <p className="mt-1 text-xs font-medium text-[#14532D]">
+                          {unit.subServices.join(' · ')}
+                        </p>
+                      </div>
+                    )}
+                    <a
+                      href={unit.portalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#14532D] hover:underline underline-offset-4"
+                    >
+                      <span>Buka Portal Unit</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" />
+                    </a>
+                  </div>
                 </div>
               );
             })}
