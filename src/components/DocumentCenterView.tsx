@@ -408,16 +408,27 @@ export const DocumentCenterView: React.FC<DocumentCenterViewProps> = ({ session,
               (SOP, Instruksi Kerja, Formulir, Checklist, Kebijakan, Pedoman, Manual).
             </p>
           </div>
-          {canUpload && (
-            <button
-              type="button"
-              onClick={handleOpenUpload}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a
+              href="https://drive.google.com/drive/folders/1x9koGWDAgD49Bp9bAr9p4udgiCWHQJVr?usp=sharing"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 hover:border-[#14532D] hover:text-[#14532D] whitespace-nowrap shrink-0"
             >
-              <Upload className="h-4 w-4" />
-              <span>Unggah Dokumen ke Drive</span>
-            </button>
-          )}
+              <ExternalLink className="h-4 w-4 text-[#14532D]" />
+              <span>Folder Kerja TA 2026–2027</span>
+            </a>
+            {canUpload && (
+              <button
+                type="button"
+                onClick={handleOpenUpload}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Unggah Dokumen ke Drive</span>
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-4">

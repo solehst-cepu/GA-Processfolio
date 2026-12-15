@@ -12,6 +12,7 @@ import {
   Clock,
   Compass,
   Database,
+  ExternalLink,
   FileCheck2,
   FileCode2,
   FileSpreadsheet,
@@ -558,6 +559,21 @@ export default function App() {
                       </button>
                     );
                   })}
+                  {section === 'DOCUMENT MANAGEMENT' && (
+                    <a
+                      href="https://drive.google.com/drive/folders/1x9koGWDAgD49Bp9bAr9p4udgiCWHQJVr?usp=sharing"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Folder Dokumen Kerja TA 2026–2027 (Google Drive)"
+                      className="flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#14532D] whitespace-nowrap"
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <FolderOpen className="h-4 w-4 shrink-0 text-slate-500" />
+                        <span className="truncate">Document (Kerja 26/27)</span>
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#14532D]" aria-hidden="true" />
+                    </a>
+                  )}
                 </div>
               </div>
             );
@@ -635,6 +651,21 @@ export default function App() {
                           </button>
                         );
                       })}
+                      {section === 'DOCUMENT MANAGEMENT' && (
+                        <a
+                          href="https://drive.google.com/drive/folders/1x9koGWDAgD49Bp9bAr9p4udgiCWHQJVr?usp=sharing"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => setMobileMenuOpen(false)}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-3.5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100 hover:text-[#14532D]"
+                        >
+                          <span className="flex items-center gap-3">
+                            <FolderOpen className="h-4 w-4 shrink-0" />
+                            <span>Document (Kerja 26/27)</span>
+                          </span>
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#14532D]" aria-hidden="true" />
+                        </a>
+                      )}
                     </div>
                   </div>
                 );

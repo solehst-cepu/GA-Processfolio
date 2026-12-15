@@ -13,6 +13,7 @@ import {
   FileCheck2,
   FileSpreadsheet,
   FolderCheck,
+  FolderOpen,
   GitBranch,
   Globe,
   LayoutDashboard,
@@ -113,6 +114,14 @@ const RUNNING_UNIT_PORTALS: RunningUnitPortal[] = [
     description: 'Portal perencanaan, pemantauan anggaran, dan realisasi APBS General Affairs periode 2026–2027.',
     url: 'https://apbs-tracker-2026-2027.vercel.app/',
     icon: Wallet,
+  },
+  {
+    code: '07',
+    unitName: 'Document Kerja TA 2026–2027',
+    portalLabel: 'Folder Kerja Google Drive GA',
+    description: 'Folder pusat dokumen kerja, arsip operasional, dan berkas resmi Departemen General Affairs TA 2026–2027.',
+    url: 'https://drive.google.com/drive/folders/1x9koGWDAgD49Bp9bAr9p4udgiCWHQJVr?usp=sharing',
+    icon: FolderOpen,
   },
 ];
 
@@ -400,7 +409,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
     <div className="min-h-screen overflow-x-hidden bg-white text-slate-900">
       {/* Sticky Top Bar (3-zone contract) */}
       <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-8 px-4 py-3.5 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6 lg:px-8">
           <a
             href="#home"
             onClick={(e) => {
@@ -412,7 +421,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             LAZUARDI
           </a>
 
-          <nav className="hidden items-center gap-3 text-[13px] font-medium text-slate-600 lg:flex xl:gap-5 xl:text-sm" aria-label="Navigasi landing page">
+          <nav className="hidden items-center gap-3.5 text-[13px] font-medium text-slate-600 xl:flex 2xl:gap-5 2xl:text-sm" aria-label="Navigasi landing page">
             <a
               href="#ga-units"
               onClick={(e) => {
@@ -483,6 +492,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               Strategic Plan
             </a>
             <a
+              href="https://drive.google.com/drive/folders/1x9koGWDAgD49Bp9bAr9p4udgiCWHQJVr?usp=sharing"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Folder Dokumen Kerja TA 2026–2027 (Google Drive)"
+              className="inline-flex items-center gap-1 hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Document</span>
+              <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
+            </a>
+            <a
               href="#contact"
               onClick={(e) => {
                 e.preventDefault();
@@ -505,7 +524,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 lg:hidden"
+              className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 xl:hidden"
               aria-label="Toggle menu navigasi"
             >
               {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -515,7 +534,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
 
         {/* Mobile Dropdown Nav */}
         {mobileNavOpen && (
-          <div className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden">
+          <div className="border-t border-slate-200 bg-white px-4 py-3 xl:hidden">
             <div className="flex flex-col space-y-1">
               {[
                 { label: 'GA Units', id: 'ga-units' },
@@ -562,6 +581,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               >
                 Strategic Plan
               </button>
+              <a
+                href="https://drive.google.com/drive/folders/1x9koGWDAgD49Bp9bAr9p4udgiCWHQJVr?usp=sharing"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => setMobileNavOpen(false)}
+                className="flex items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                <span>Document (Folder Kerja 2026–2027)</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
+              </a>
               <button
                 type="button"
                 onClick={() => scrollToSection('contact')}
