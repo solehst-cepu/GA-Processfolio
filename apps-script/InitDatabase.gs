@@ -45,7 +45,8 @@ function initDatabase() {
     { name: 'KPI_REVIEWS', headers: ['review_id','realization_id','summary_id','assignment_level','unit_id','user_id','period','reviewer_id','review_stage','review_status','comments','strengths','improvement_areas','recommendation','reviewed_at','created_at'] },
     { name: 'PERFORMANCE_SUMMARIES', headers: ['summary_id','assignment_level','unit_id','user_id','period','total_weight','normalized_weight_json','total_score','performance_category','achieved_count','not_achieved_count','not_applicable_count','indicator_count','calculation_version','review_status','finalized_by','finalized_at','correction_notes','is_test_data','created_at','updated_at'] },
     { name: 'KPI_SCORING_CONFIG', headers: ['config_id','category_name','minimum_score','maximum_score','description','color_token','is_active','created_by','updated_at'] },
-    { name: 'KPI_TEMPLATES', headers: ['template_id','template_name','unit_id','position_id','kpi_id','default_target','default_weight','measurement_period','description','is_active','created_by','created_at','updated_at'] }
+    { name: 'KPI_TEMPLATES', headers: ['template_id','template_name','unit_id','position_id','kpi_id','default_target','default_weight','measurement_period','description','is_active','created_by','created_at','updated_at'] },
+    { name: 'ACHIEVEMENTS', headers: ['achievement_id','category','title','issuer','recipient_name','recipient_user_id','unit_id','unit_name','semester','issued_date','expiry_date','certificate_number','upload_method','file_name','mime_type','file_size','drive_file_id','drive_url','description','status','uploaded_by','created_at','updated_at','updated_by'] }
   ];
 
   var files = DriveApp.getFilesByName(SPREADSHEET_NAME);

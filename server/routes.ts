@@ -52,6 +52,7 @@ import {
 import { registerPhase3Routes } from './phase3Routes.ts';
 import { registerPhase4Routes } from './phase4Routes.ts';
 import { registerPhase5Routes } from './phase5Routes.ts';
+import { registerAchievementRoutes } from './achievementRoutes.ts';
 
 interface AuthContext {
   accessToken: string;
@@ -2860,6 +2861,12 @@ export function createApiRouter(): Router {
   });
 
   registerPhase5Routes(router, {
+    requireGoogleAuth,
+    requireRegisteredUser,
+    sendRouteError,
+  });
+
+  registerAchievementRoutes(router, {
     requireGoogleAuth,
     requireRegisteredUser,
     sendRouteError,

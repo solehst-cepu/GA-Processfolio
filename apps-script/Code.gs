@@ -435,6 +435,15 @@ function doPost(e) {
         return jsonResponse_({ ok: true, data: generateIndividualKPIReport(caller, payload) });
       case 'generatePerformanceReport':
         return jsonResponse_({ ok: true, data: generatePerformanceReport(caller, payload) });
+      // Achievement (Surat Penghargaan & Sertifikat Training)
+      case 'getAchievements':
+        return jsonResponse_({ ok: true, data: getAchievements(caller, payload) });
+      case 'uploadAchievement':
+        return jsonResponse_({ ok: true, data: uploadAchievement(caller, payload) });
+      case 'archiveAchievement':
+        return jsonResponse_({ ok: true, data: archiveAchievement(caller, payload) });
+      case 'deleteAchievement':
+        return jsonResponse_({ ok: true, data: deleteAchievement(caller, payload) });
       default:
         return jsonResponse_({ ok: false, error: 'Action tidak dikenal: ' + action });
     }
@@ -2431,4 +2440,108 @@ function generatePerformanceReport(caller, payload) {
     summaries: getPerformanceSummary(caller, payload),
   };
 }
+
+function resolveAchievementFolder_(unitCode) {
+  var unitMap = { SEC: 'SECURITY', RES: 'RESOURCES', DRV: 'DRIVER_TRANSPORTATION', IT: 'IT', KLM: 'KANTIN_LAZMART', AJS: 'ANTAR_JEMPUT' };
+  var folderName = unitMap[unitCode] || 'GENERAL_DOCUMENTS';
+  var rootIter = DriveApp.getFoldersByName('LAZUARDI_GA_PROCESSFOLIO');
+  var root = rootIter.hasNext() ? rootIter.next() : DriveApp.createFolder('LAZUARDI_GA_PROCESSFOLIO');
+  var uIter = root.getFoldersByName(folderName);
+  var unitFolder = uIter.hasNext() ? uIter.next() : root.createFolder(folderName);
+  var supIter = unitFolder.getFoldersByName('SUPPORTING_DOCUMENTS');
+  return supIter.hasNext() ? supIter.next() : unitFolder.createFolder('SUPPORTING_DOCUMENTS');
+}
+
+function getAchievements(caller, payload) {
+  var rows = readSheetAsObjects_('ACHIEVEMENTS', false).filter(function (a) {
+    return a.status !== 'Deleted';
+  });
+  if (payload && payload.semester) {
+    rows = rows.filter(function (a) { return a.semester === payload.semester; });
+  }
+  return rows;
+}
+
+function uploadAchievement(caller, payload) {
+  var now = new Date().toISOString();
+  var id = 'ACH-' + Date.now();
+  var unitId = (caller.role === 'SUPER_ADMIN' || caller.role === 'GA_MANAGER')
+    ? (payload.unit_id || caller.unitId)
+    : caller.unitId;
+  var units = readSheetAsObjects_('UNITS', true);
+  var matchedUnit = units.filter(function (u) { return u.unit_id === unitId; })[0];
+  var driveFileId = '';
+  var driveUrl = payload.drive_url || '';
+  var fileName = payload.file_name || '';
+  var fileSize = String(payload.file_size || '0');
+  var mimeType = payload.mime_type || '';
+
+  if (payload.upload_method !== 'EXTERNAL_URL' && payload.file_base64) {
+    var b64 = String(payload.file_base64).replace(/^data:[^;]+;base64,/, '');
+    var bytes = Utilities.base64Decode(b64);
+    if (bytes.length > 4 * 1024 * 1024) throw new Error('Ukuran file sertifikat maksimal 4 MB.');
+    var folder = resolveAchievementFolder_(matchedUnit ? matchedUnit.unit_code : 'GEN');
+    var safeName = sanitizeDriveFileName_(fileName || 'sertifikat.pdf');
+    var blob = Utilities.newBlob(bytes, mimeType || 'application/octet-stream', safeName);
+    var file = folder.createFile(blob);
+    driveFileId = file.getId();
+    driveUrl = file.getUrl();
+    fileSize = String(bytes.length);
+  }
+
+  var rec = Object.assign({}, payload, {
+    achievement_id: id,
+    unit_id: unitId,
+    unit_name: payload.unit_name || (matchedUnit ? matchedUnit.unit_name : 'General Affairs'),
+    file_name: fileName,
+    mime_type: mimeType,
+    file_size: fileSize,
+    drive_file_id: driveFileId,
+    drive_url: driveUrl,
+    status: 'Aktif',
+    uploaded_by: caller.user.user_id,
+    created_at: now,
+    updated_at: now,
+    updated_by: caller.email,
+  });
+  delete rec.file_base64;
+  appendObject_('ACHIEVEMENTS', rec);
+  writeAudit_(caller, 'UPLOAD_ACHIEVEMENT', 'ACHIEVEMENT', id, unitId, 'Unggah sertifikat ' + rec.title);
+  return rec;
+}
+
+function archiveAchievement(caller, payload) {
+  var id = payload.achievement_id;
+  var existing = readSheetAsObjects_('ACHIEVEMENTS', false).filter(function (a) { return a.achievement_id === id; })[0];
+  if (!existing || existing.status === 'Deleted') throw new Error('Data sertifikat tidak ditemukan.');
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER' && existing.uploaded_by !== caller.user.user_id) {
+    throw new Error('Akses ditolak.');
+  }
+  updateObjectById_('ACHIEVEMENTS', 'achievement_id', id, {
+    status: 'Archived',
+    updated_at: new Date().toISOString(),
+    updated_by: caller.email,
+  });
+  return { achievement_id: id, status: 'Archived' };
+}
+
+function deleteAchievement(caller, payload) {
+  var id = payload.achievement_id;
+  var existing = readSheetAsObjects_('ACHIEVEMENTS', false).filter(function (a) { return a.achievement_id === id; })[0];
+  if (!existing || existing.status === 'Deleted') throw new Error('Data sertifikat tidak ditemukan.');
+  if (caller.role !== 'SUPER_ADMIN' && caller.role !== 'GA_MANAGER' && existing.uploaded_by !== caller.user.user_id) {
+    throw new Error('Akses ditolak.');
+  }
+  if (existing.drive_file_id) {
+    try { DriveApp.getFileById(existing.drive_file_id).setTrashed(true); } catch (e) {}
+  }
+  updateObjectById_('ACHIEVEMENTS', 'achievement_id', id, {
+    status: 'Deleted',
+    updated_at: new Date().toISOString(),
+    updated_by: caller.email,
+  });
+  writeAudit_(caller, 'DELETE_ACHIEVEMENT', 'ACHIEVEMENT', id, existing.unit_id, 'Hapus sertifikat ' + existing.title);
+  return { ok: true, achievement_id: id };
+}
+
 

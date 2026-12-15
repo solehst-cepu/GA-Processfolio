@@ -44,6 +44,8 @@ import type {
   WorkOrderRecord,
   WorkStatusHistoryRecord,
   WorkVerificationRecord,
+  AchievementRecord,
+  PublicAchievementItem,
 } from '../../shared/schema';
 import { getAccessToken } from './auth';
 
@@ -1612,6 +1614,57 @@ export const api = {
         recommendation: string;
       }>;
     }>(`/api/kpi/reports${suffix}`);
+  },
+
+  getAchievements: () =>
+    apiRequest<{ achievements: AchievementRecord[]; current_semester: string }>('/api/achievements'),
+
+  uploadAchievement: (payload: {
+    category: string;
+    title: string;
+    issuer: string;
+    recipient_name: string;
+    recipient_user_id?: string;
+    unit_id?: string;
+    unit_name?: string;
+    semester: string;
+    issued_date: string;
+    expiry_date?: string;
+    certificate_number?: string;
+    description?: string;
+    upload_method: 'UPLOAD_FILE_DRIVE' | 'EXTERNAL_URL';
+    file_name?: string;
+    mime_type?: string;
+    file_base64?: string;
+    drive_url?: string;
+  }) =>
+    apiRequest<{ achievement: AchievementRecord }>('/api/achievements/upload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  archiveAchievement: (achievementId: string) =>
+    apiRequest<{ achievement: AchievementRecord }>(
+      `/api/achievements/${encodeURIComponent(achievementId)}/archive`,
+      { method: 'POST' }
+    ),
+
+  deleteAchievement: (achievementId: string) =>
+    apiRequest<{ ok: boolean; achievement_id: string }>(
+      `/api/achievements/${encodeURIComponent(achievementId)}`,
+      { method: 'DELETE' }
+    ),
+
+  fetchAchievementFileBlob: (achievementId: string, mode: 'preview' | 'download' = 'preview') =>
+    fetchAuthenticatedBlob(`/api/achievements/${encodeURIComponent(achievementId)}/file?mode=${mode}`),
+
+  getPublicAchievements: async (): Promise<{
+    current_semester: string;
+    items: PublicAchievementItem[];
+  }> => {
+    const res = await fetch('/api/public/achievements');
+    if (!res.ok) throw new Error('Gagal memuat data sertifikat publik.');
+    return res.json() as Promise<{ current_semester: string; items: PublicAchievementItem[] }>;
   },
 };
 

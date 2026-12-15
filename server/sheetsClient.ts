@@ -1482,7 +1482,7 @@ export async function initializeDatabaseAndDrive(
 }
 
 const migratedSpreadsheets = new Set<string>();
-const SCHEMA_MIGRATION_VERSION = 'v5_phase5';
+const SCHEMA_MIGRATION_VERSION = 'v6_achievements';
 
 export function buildDefaultScoringConfigs(now: string, actorEmail: string): KpiScoringConfigRecord[] {
   return [

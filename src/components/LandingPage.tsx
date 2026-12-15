@@ -34,7 +34,9 @@ import {
   type PublicPortalSummary,
 } from '../../shared/schema';
 import { api } from '../lib/api';
+import { GaAchievementLandingSection } from './GaAchievementLandingSection';
 import { GaManagerCvSection } from './GaManagerCvSection';
+import { GaReportingLandingSection } from './GaReportingLandingSection';
 import { OrgStructureLandingSection } from './OrgStructureLandingSection';
 
 interface LandingPageProps {
@@ -409,7 +411,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             LAZUARDI
           </a>
 
-          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex lg:gap-7" aria-label="Navigasi landing page">
+          <nav className="hidden items-center gap-3.5 text-[13px] font-medium text-slate-600 md:flex lg:gap-5 lg:text-sm" aria-label="Navigasi landing page">
             <a
               href="#ga-units"
               onClick={(e) => {
@@ -448,6 +450,26 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             >
               <span>Budgeting GA</span>
               <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
+            </a>
+            <a
+              href="#reporting-ga"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('reporting-ga');
+              }}
+              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Reporting GA
+            </a>
+            <a
+              href="#achievement"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('achievement');
+              }}
+              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Achievement
             </a>
             <a
               href="#contact"
@@ -508,6 +530,20 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                 <span>Budgeting GA</span>
                 <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
               </a>
+              <button
+                type="button"
+                onClick={() => scrollToSection('reporting-ga')}
+                className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                Reporting GA
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('achievement')}
+                className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                Achievement
+              </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('contact')}
@@ -1203,7 +1239,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
         {/* 11. Struktur Organisasi General Affairs 2026-2027 */}
         <OrgStructureLandingSection />
 
-        {/* 12. Call To Action + Contact Section */}
+        {/* 12. Reporting General Affairs TA 26/27 Semester 1 */}
+        <GaReportingLandingSection />
+
+        {/* 13. Achievement: Surat Penghargaan & Training */}
+        <GaAchievementLandingSection onNavigateLogin={onNavigateLogin} />
+
+        {/* 14. Call To Action + Contact Section */}
         <section id="contact" className="bg-white py-16 lg:py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
@@ -1339,7 +1381,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
         </section>
       </main>
 
-      {/* 13. Footer */}
+      {/* 15. Footer */}
       <footer className="border-t border-slate-200 bg-[#F4F6F5]">
         <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
           <div>

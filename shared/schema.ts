@@ -248,6 +248,23 @@ export const KPI_REVIEW_STATUSES = [
 ] as const;
 export type KpiReviewStatus = (typeof KPI_REVIEW_STATUSES)[number];
 
+export const ACHIEVEMENT_CATEGORIES = [
+  'Surat Penghargaan',
+  'Sertifikat Training',
+] as const;
+export type AchievementCategory = (typeof ACHIEVEMENT_CATEGORIES)[number];
+
+export const CURRENT_ACHIEVEMENT_SEMESTER = 'TA 2026/2027 · Semester 1';
+
+export const ACHIEVEMENT_SEMESTERS = [
+  'TA 2026/2027 · Semester 1',
+  'TA 2026/2027 · Semester 2',
+  'TA 2025/2026 · Semester 2',
+  'TA 2025/2026 · Semester 1',
+] as const;
+
+export type AchievementUploadMethod = 'UPLOAD_FILE_DRIVE' | 'EXTERNAL_URL' | 'LOCAL_BROWSER';
+
 export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
   {
     name: 'USERS',
@@ -1201,6 +1218,37 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'created_by',
       'created_at',
       'updated_at',
+    ],
+  },
+  {
+    name: 'ACHIEVEMENTS',
+    phase: 5,
+    description: 'Catatan surat penghargaan dan sertifikat training personel serta unit General Affairs.',
+    headers: [
+      'achievement_id',
+      'category',
+      'title',
+      'issuer',
+      'recipient_name',
+      'recipient_user_id',
+      'unit_id',
+      'unit_name',
+      'semester',
+      'issued_date',
+      'expiry_date',
+      'certificate_number',
+      'upload_method',
+      'file_name',
+      'mime_type',
+      'file_size',
+      'drive_file_id',
+      'drive_url',
+      'description',
+      'status',
+      'uploaded_by',
+      'created_at',
+      'updated_at',
+      'updated_by',
     ],
   },
 ];
@@ -2463,6 +2511,56 @@ export interface IndividualPerformanceDashboardPayload {
     }>;
     reviews: KpiReviewRecord[];
   }>;
+}
+
+export interface AchievementRecord {
+  achievement_id: string;
+  category: AchievementCategory | string;
+  title: string;
+  issuer: string;
+  recipient_name: string;
+  recipient_user_id: string;
+  unit_id: string;
+  unit_name: string;
+  semester: string;
+  issued_date: string;
+  expiry_date: string;
+  certificate_number: string;
+  upload_method: AchievementUploadMethod | string;
+  file_name: string;
+  mime_type: string;
+  file_size: string;
+  drive_file_id: string;
+  drive_url: string;
+  description: string;
+  status: string;
+  uploaded_by: string;
+  created_at: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface PublicAchievementItem {
+  achievement_id: string;
+  category: AchievementCategory | string;
+  title: string;
+  issuer: string;
+  recipient_name: string;
+  unit_id: string;
+  unit_name: string;
+  semester: string;
+  issued_date: string;
+  expiry_date: string;
+  certificate_number: string;
+  upload_method: AchievementUploadMethod | string;
+  file_name: string;
+  mime_type: string;
+  file_size: string;
+  drive_url: string;
+  preview_data_url?: string;
+  description: string;
+  created_at: string;
+  storage_scope?: 'drive_synced' | 'local_browser';
 }
 
 

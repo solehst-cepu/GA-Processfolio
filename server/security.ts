@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {
   BASELINE_PORTAL_SUMMARY,
+  type PublicAchievementItem,
   type PublicPortalSummary,
   type RoleCode,
 } from '../shared/schema.ts';
@@ -245,3 +246,33 @@ export function getPublicPortalSummary(): PublicPortalSummary {
   return BASELINE_PORTAL_SUMMARY;
 }
 
+const PUBLIC_ACHIEVEMENTS_TMP_PATH = '/tmp/lazuardi-ga-public-achievements.json';
+let cachedPublicAchievements: PublicAchievementItem[] | null = null;
+
+export function setPublicAchievements(items: PublicAchievementItem[]): void {
+  cachedPublicAchievements = items;
+  try {
+    fs.writeFileSync(PUBLIC_ACHIEVEMENTS_TMP_PATH, JSON.stringify(items), 'utf8');
+  } catch {
+    // Ignore read-only filesystem edge cases
+  }
+}
+
+export function getPublicAchievements(): PublicAchievementItem[] {
+  if (cachedPublicAchievements) {
+    return cachedPublicAchievements;
+  }
+  try {
+    if (fs.existsSync(PUBLIC_ACHIEVEMENTS_TMP_PATH)) {
+      const raw = fs.readFileSync(PUBLIC_ACHIEVEMENTS_TMP_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as PublicAchievementItem[];
+      if (Array.isArray(parsed)) {
+        cachedPublicAchievements = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed temp cache
+  }
+  return [];
+}

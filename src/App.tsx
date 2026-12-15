@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react';
 import type { SessionInfo, WorkNotificationItem } from '../shared/schema';
+import { AchievementView } from './components/AchievementView';
 import { AuditLogsView } from './components/AuditLogsView';
 import { BusinessProcessesView } from './components/BusinessProcessesView';
 import { ChecklistsView } from './components/ChecklistsView';
@@ -98,6 +99,7 @@ export type NavTab =
   | 'performance_dashboard'
   | 'performance_review'
   | 'performance_reports'
+  | 'achievement'
   | 'users'
   | 'setup'
   | 'audit'
@@ -179,6 +181,12 @@ const NAV_ITEMS: Array<{
     label: 'Performance Reports',
     section: 'KPI & PERFORMANCE',
     icon: FileSpreadsheet,
+  },
+  {
+    id: 'achievement',
+    label: 'Achievement & Sertifikat',
+    section: 'KPI & PERFORMANCE',
+    icon: Award,
   },
   { id: 'users', label: 'Pengguna & RBAC', section: 'SISTEM & KONTROL', icon: Users },
   { id: 'setup', label: 'Database & Drive', section: 'SISTEM & KONTROL', icon: Database, roles: ['SUPER_ADMIN', 'GA_MANAGER'] },
@@ -998,6 +1006,9 @@ export default function App() {
           )}
           {activeTab === 'performance_reports' && (
             <PerformanceReportsView session={session} onToast={showToast} />
+          )}
+          {activeTab === 'achievement' && (
+            <AchievementView session={session} onToast={showToast} />
           )}
           {activeTab === 'users' && <UsersView session={session} onToast={showToast} />}
           {activeTab === 'setup' && (
