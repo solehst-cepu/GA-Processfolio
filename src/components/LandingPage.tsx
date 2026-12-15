@@ -40,6 +40,7 @@ import { GaManagerCvSection } from './GaManagerCvSection';
 import { GaReportingLandingSection } from './GaReportingLandingSection';
 import { GaStrategicPlanLandingSection } from './GaStrategicPlanLandingSection';
 import { OrgStructureLandingSection } from './OrgStructureLandingSection';
+import lazuardiLogo from '../assets/images/lazuardi-logo.png';
 
 interface LandingPageProps {
   onNavigateLogin: () => void;
@@ -416,9 +417,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               e.preventDefault();
               scrollToSection('home');
             }}
-            className="font-display text-lg font-bold tracking-tight text-[#14532D] whitespace-nowrap shrink-0"
+            className="inline-flex items-center whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14532D] rounded-md"
+            aria-label="Lazuardi Global Compassionate School — Kembali ke atas"
           >
-            LAZUARDI
+            <img
+              src={lazuardiLogo}
+              alt="Lazuardi Global Compassionate School"
+              referrerPolicy="no-referrer"
+              className="h-8 w-auto object-contain sm:h-9"
+            />
           </a>
 
           <nav className="hidden items-center gap-3.5 text-[13px] font-medium text-slate-600 xl:flex 2xl:gap-5 2xl:text-sm" aria-label="Navigasi landing page">
@@ -1435,10 +1442,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
       <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
           <div>
-            <p className="font-display text-base font-bold text-[#14532D]">
-              LAZUARDI GA PROCESSFOLIO
-            </p>
-            <p className="mt-1 text-sm text-slate-600">
+            <img
+              src={lazuardiLogo}
+              alt="Lazuardi Global Compassionate School"
+              referrerPolicy="no-referrer"
+              className="h-9 w-auto object-contain"
+            />
+            <p className="mt-2.5 text-sm font-semibold text-slate-800">
               General Affairs Process Management System.
             </p>
             <p className="mt-0.5 text-xs font-medium text-slate-500">

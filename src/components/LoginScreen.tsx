@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowLeft, ShieldCheck, Layers, FileSpreadsheet, FolderKanban } from 'lucide-react';
+import lazuardiLogo from '../assets/images/lazuardi-logo.png';
 
 interface LoginScreenProps {
   onLogin: () => void;
@@ -27,9 +28,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     <div className="min-h-screen bg-[#F4F6F5] flex flex-col justify-between">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
-          <span className="font-display text-lg font-bold tracking-tight text-[#14532D] whitespace-nowrap shrink-0">
-            Lazuardi GA Processfolio
-          </span>
+          <img
+            src={lazuardiLogo}
+            alt="Lazuardi Global Compassionate School"
+            referrerPolicy="no-referrer"
+            className="h-8 w-auto object-contain sm:h-9 shrink-0"
+          />
           <div className="flex items-center gap-4 shrink-0">
             {onBackHome && (
               <button

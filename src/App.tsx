@@ -67,6 +67,7 @@ import { WorkLogsView } from './components/WorkLogsView';
 import { WorkMonitoringView } from './components/WorkMonitoringView';
 import { WorkOrdersView } from './components/WorkOrdersView';
 import { WorkVerificationView } from './components/WorkVerificationView';
+import lazuardiLogo from './assets/images/lazuardi-logo.png';
 import { api, setClientSpreadsheetId, setTokenExpiredHandler } from './lib/api';
 import {
   clearAccessToken,
@@ -460,9 +461,12 @@ export default function App() {
       <div className="min-h-screen bg-[#F4F6F5]">
         <header className="border-b border-slate-200 bg-white">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
-            <span className="font-display text-lg font-bold tracking-tight text-[#14532D] whitespace-nowrap shrink-0">
-              Lazuardi GA Processfolio
-            </span>
+            <img
+              src={lazuardiLogo}
+              alt="Lazuardi Global Compassionate School"
+              referrerPolicy="no-referrer"
+              className="h-8 w-auto object-contain sm:h-9 shrink-0"
+            />
             <div className="flex items-center gap-4">
               <span className="hidden text-xs text-slate-600 sm:inline">{session.email}</span>
               <button
@@ -521,10 +525,13 @@ export default function App() {
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
         <div className="border-b border-slate-200 px-6 py-5">
-          <span className="font-display text-base font-bold tracking-tight text-[#14532D] whitespace-nowrap">
-            Lazuardi GA Processfolio
-          </span>
-          <p className="mt-0.5 text-xs text-slate-500">General Affairs · Integrated System</p>
+          <img
+            src={lazuardiLogo}
+            alt="Lazuardi Global Compassionate School"
+            referrerPolicy="no-referrer"
+            className="h-8 w-auto object-contain"
+          />
+          <p className="mt-1.5 text-xs text-slate-500">General Affairs · Integrated System</p>
         </div>
 
         <nav className="flex-1 space-y-5 overflow-y-auto p-4" aria-label="Navigasi utama">
@@ -608,9 +615,12 @@ export default function App() {
           />
           <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <span className="font-display text-base font-bold text-[#14532D]">
-                Lazuardi GA Processfolio
-              </span>
+              <img
+                src={lazuardiLogo}
+                alt="Lazuardi Global Compassionate School"
+                referrerPolicy="no-referrer"
+                className="h-7 w-auto object-contain"
+              />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
