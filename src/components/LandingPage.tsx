@@ -37,6 +37,7 @@ import { api } from '../lib/api';
 import { GaAchievementLandingSection } from './GaAchievementLandingSection';
 import { GaManagerCvSection } from './GaManagerCvSection';
 import { GaReportingLandingSection } from './GaReportingLandingSection';
+import { GaStrategicPlanLandingSection } from './GaStrategicPlanLandingSection';
 import { OrgStructureLandingSection } from './OrgStructureLandingSection';
 
 interface LandingPageProps {
@@ -411,7 +412,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             LAZUARDI
           </a>
 
-          <nav className="hidden items-center gap-3.5 text-[13px] font-medium text-slate-600 md:flex lg:gap-5 lg:text-sm" aria-label="Navigasi landing page">
+          <nav className="hidden items-center gap-3 text-[13px] font-medium text-slate-600 lg:flex xl:gap-5 xl:text-sm" aria-label="Navigasi landing page">
             <a
               href="#ga-units"
               onClick={(e) => {
@@ -472,6 +473,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               Achievement
             </a>
             <a
+              href="#strategic-plan"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('strategic-plan');
+              }}
+              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Strategic Plan
+            </a>
+            <a
               href="#contact"
               onClick={(e) => {
                 e.preventDefault();
@@ -494,7 +505,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
-              className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 md:hidden"
+              className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-50 lg:hidden"
               aria-label="Toggle menu navigasi"
             >
               {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -504,7 +515,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
 
         {/* Mobile Dropdown Nav */}
         {mobileNavOpen && (
-          <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden">
+          <div className="border-t border-slate-200 bg-white px-4 py-3 lg:hidden">
             <div className="flex flex-col space-y-1">
               {[
                 { label: 'GA Units', id: 'ga-units' },
@@ -543,6 +554,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                 className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
               >
                 Achievement
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollToSection('strategic-plan')}
+                className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                Strategic Plan
               </button>
               <button
                 type="button"
@@ -1245,8 +1263,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
         {/* 13. Achievement: Surat Penghargaan & Training */}
         <GaAchievementLandingSection onNavigateLogin={onNavigateLogin} />
 
-        {/* 14. Call To Action + Contact Section */}
-        <section id="contact" className="bg-white py-16 lg:py-20">
+        {/* 14. Strategic Plan & Implementasi TA 2026/2027 */}
+        <GaStrategicPlanLandingSection />
+
+        {/* 15. Call To Action + Contact Section */}
+        <section id="contact" className="bg-[#F4F6F5] py-16 lg:py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
               {/* CTA Block */}
@@ -1278,7 +1299,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               </div>
 
               {/* Contact / Access Inquiry Form */}
-              <div className="rounded-xl border border-slate-200 bg-[#F4F6F5] p-8 lg:col-span-6">
+              <div className="rounded-xl border border-slate-200 bg-white p-8 lg:col-span-6">
                 <div className="flex items-center gap-2.5">
                   <Mail className="h-5 w-5 text-[#14532D]" />
                   <h3 className="font-display text-lg font-bold text-slate-900">
@@ -1381,8 +1402,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
         </section>
       </main>
 
-      {/* 15. Footer */}
-      <footer className="border-t border-slate-200 bg-[#F4F6F5]">
+      {/* 16. Footer */}
+      <footer className="border-t border-slate-200 bg-white">
         <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-10 sm:px-6 md:flex-row md:items-center md:justify-between lg:px-8">
           <div>
             <p className="font-display text-base font-bold text-[#14532D]">

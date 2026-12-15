@@ -10,6 +10,7 @@ import {
   CheckSquare,
   ClipboardList,
   Clock,
+  Compass,
   Database,
   FileCheck2,
   FileCode2,
@@ -45,6 +46,7 @@ import { DocumentCenterView } from './components/DocumentCenterView';
 import { DocumentControlView } from './components/DocumentControlView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { EvidenceManagementView } from './components/EvidenceManagementView';
+import { GaStrategicPlanLandingSection } from './components/GaStrategicPlanLandingSection';
 import { JobDescriptionsView } from './components/JobDescriptionsView';
 import { KpiAssignmentsView } from './components/KpiAssignmentsView';
 import { KpiMasterView } from './components/KpiMasterView';
@@ -77,6 +79,7 @@ import {
 
 export type NavTab =
   | 'dashboard'
+  | 'strategic_plan'
   | 'units'
   | 'job_descriptions'
   | 'business_processes'
@@ -132,6 +135,7 @@ const NAV_ITEMS: Array<{
   roles?: string[];
 }> = [
   { id: 'dashboard', label: 'Dashboard', section: 'ORGANISASI & PROSES', icon: LayoutDashboard },
+  { id: 'strategic_plan', label: 'Strategic Plan 26/27', section: 'ORGANISASI & PROSES', icon: Compass },
   { id: 'units', label: 'Organisasi & Jabatan', section: 'ORGANISASI & PROSES', icon: Building2 },
   { id: 'job_descriptions', label: 'Job Description', section: 'ORGANISASI & PROSES', icon: FileText },
   { id: 'business_processes', label: 'Business Process', section: 'ORGANISASI & PROSES', icon: GitBranch },
@@ -814,6 +818,9 @@ export default function App() {
           >
             {activeTab === 'dashboard' && (
               <DashboardView session={session} onNavigate={(tab) => setActiveTab(tab)} />
+            )}
+            {activeTab === 'strategic_plan' && (
+              <GaStrategicPlanLandingSection embeddedInPortal />
             )}
           {activeTab === 'units' && (
             <OrganizationView
