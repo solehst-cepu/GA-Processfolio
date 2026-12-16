@@ -4,6 +4,7 @@ import {
   BASELINE_PORTAL_SUMMARY,
   type PublicAchievementItem,
   type PublicPortalSummary,
+  type PublicStaffPortfolioItem,
   type RoleCode,
 } from '../shared/schema.ts';
 
@@ -268,6 +269,37 @@ export function getPublicAchievements(): PublicAchievementItem[] {
       const parsed = JSON.parse(raw) as PublicAchievementItem[];
       if (Array.isArray(parsed)) {
         cachedPublicAchievements = parsed;
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed temp cache
+  }
+  return [];
+}
+
+const PUBLIC_STAFF_PORTFOLIOS_TMP_PATH = '/tmp/lazuardi-ga-public-staff-portfolios.json';
+let cachedPublicStaffPortfolios: PublicStaffPortfolioItem[] | null = null;
+
+export function setPublicStaffPortfolios(items: PublicStaffPortfolioItem[]): void {
+  cachedPublicStaffPortfolios = items;
+  try {
+    fs.writeFileSync(PUBLIC_STAFF_PORTFOLIOS_TMP_PATH, JSON.stringify(items), 'utf8');
+  } catch {
+    // Ignore read-only filesystem edge cases
+  }
+}
+
+export function getPublicStaffPortfolios(): PublicStaffPortfolioItem[] {
+  if (cachedPublicStaffPortfolios) {
+    return cachedPublicStaffPortfolios;
+  }
+  try {
+    if (fs.existsSync(PUBLIC_STAFF_PORTFOLIOS_TMP_PATH)) {
+      const raw = fs.readFileSync(PUBLIC_STAFF_PORTFOLIOS_TMP_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as PublicStaffPortfolioItem[];
+      if (Array.isArray(parsed)) {
+        cachedPublicStaffPortfolios = parsed;
         return parsed;
       }
     }

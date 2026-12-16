@@ -254,6 +254,26 @@ export const ACHIEVEMENT_CATEGORIES = [
 ] as const;
 export type AchievementCategory = (typeof ACHIEVEMENT_CATEGORIES)[number];
 
+export const STAFF_PORTFOLIO_PLATFORMS = [
+  'Canva Portfolio',
+  'Google Sites',
+  'Google Drive',
+  'Web / Vercel',
+  'LinkedIn / CV',
+  'Lainnya',
+] as const;
+export type StaffPortfolioPlatform = (typeof STAFF_PORTFOLIO_PLATFORMS)[number];
+
+export const STAFF_PORTFOLIO_UNITS = [
+  'GA Manager',
+  'LAZMART',
+  'DRIVER',
+  'RESOURCES',
+  'IT',
+  'SECURITY',
+] as const;
+export type StaffPortfolioUnit = (typeof STAFF_PORTFOLIO_UNITS)[number];
+
 export const CURRENT_ACHIEVEMENT_SEMESTER = 'TA 2026/2027 · Semester 1';
 
 export const ACHIEVEMENT_SEMESTERS = [
@@ -1244,6 +1264,27 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'drive_file_id',
       'drive_url',
       'description',
+      'status',
+      'uploaded_by',
+      'created_at',
+      'updated_at',
+      'updated_by',
+    ],
+  },
+  {
+    name: 'STAFF_PORTFOLIOS',
+    phase: 5,
+    description: 'Tautan portal portofolio masing-masing staff General Affairs Lazuardi.',
+    headers: [
+      'portfolio_id',
+      'staff_key',
+      'staff_name',
+      'unit_name',
+      'position_title',
+      'portfolio_title',
+      'platform',
+      'portfolio_url',
+      'bio',
       'status',
       'uploaded_by',
       'created_at',
@@ -2561,6 +2602,37 @@ export interface PublicAchievementItem {
   description: string;
   created_at: string;
   storage_scope?: 'drive_synced' | 'local_browser';
+}
+
+export interface StaffPortfolioRecord {
+  portfolio_id: string;
+  staff_key: string;
+  staff_name: string;
+  unit_name: string;
+  position_title: string;
+  portfolio_title: string;
+  platform: StaffPortfolioPlatform | string;
+  portfolio_url: string;
+  bio: string;
+  status: string;
+  uploaded_by: string;
+  created_at: string;
+  updated_at: string;
+  updated_by: string;
+}
+
+export interface PublicStaffPortfolioItem {
+  portfolio_id: string;
+  staff_key: string;
+  staff_name: string;
+  unit_name: string;
+  position_title: string;
+  portfolio_title: string;
+  platform: StaffPortfolioPlatform | string;
+  portfolio_url: string;
+  bio: string;
+  updated_at: string;
+  storage_scope?: 'sheets_synced' | 'public_portal' | 'local_browser' | 'seed';
 }
 
 

@@ -1,5 +1,5 @@
 /**
- * LAZUARDI GA PROCESSFOLIO — Google Sheets 39-Worksheet Initializer (Phase 1, 2, 3, 4 & 5)
+ * LAZUARDI GA PROCESSFOLIO — Google Sheets 40-Worksheet Initializer (Phase 1, 2, 3, 4 & 5)
  * Jalankan fungsi initDatabase() di Google Apps Script Editor.
  * Bersifat idempoten & non-destruktif: menambahkan worksheet baru serta kolom Phase 2, 3, 4 & 5 yang belum ada.
  */
@@ -46,7 +46,8 @@ function initDatabase() {
     { name: 'PERFORMANCE_SUMMARIES', headers: ['summary_id','assignment_level','unit_id','user_id','period','total_weight','normalized_weight_json','total_score','performance_category','achieved_count','not_achieved_count','not_applicable_count','indicator_count','calculation_version','review_status','finalized_by','finalized_at','correction_notes','is_test_data','created_at','updated_at'] },
     { name: 'KPI_SCORING_CONFIG', headers: ['config_id','category_name','minimum_score','maximum_score','description','color_token','is_active','created_by','updated_at'] },
     { name: 'KPI_TEMPLATES', headers: ['template_id','template_name','unit_id','position_id','kpi_id','default_target','default_weight','measurement_period','description','is_active','created_by','created_at','updated_at'] },
-    { name: 'ACHIEVEMENTS', headers: ['achievement_id','category','title','issuer','recipient_name','recipient_user_id','unit_id','unit_name','semester','issued_date','expiry_date','certificate_number','upload_method','file_name','mime_type','file_size','drive_file_id','drive_url','description','status','uploaded_by','created_at','updated_at','updated_by'] }
+    { name: 'ACHIEVEMENTS', headers: ['achievement_id','category','title','issuer','recipient_name','recipient_user_id','unit_id','unit_name','semester','issued_date','expiry_date','certificate_number','upload_method','file_name','mime_type','file_size','drive_file_id','drive_url','description','status','uploaded_by','created_at','updated_at','updated_by'] },
+    { name: 'STAFF_PORTFOLIOS', headers: ['portfolio_id','staff_key','staff_name','unit_name','position_title','portfolio_title','platform','portfolio_url','bio','status','uploaded_by','created_at','updated_at','updated_by'] }
   ];
 
   var files = DriveApp.getFilesByName(SPREADSHEET_NAME);
@@ -86,6 +87,6 @@ function initDatabase() {
     ss.deleteSheet(defaultSheet);
   }
 
-  Logger.log('Database siap (39 worksheet): ' + ss.getUrl());
+  Logger.log('Database siap (40 worksheet): ' + ss.getUrl());
   return ss.getId();
 }

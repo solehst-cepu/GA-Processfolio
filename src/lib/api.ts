@@ -46,6 +46,8 @@ import type {
   WorkVerificationRecord,
   AchievementRecord,
   PublicAchievementItem,
+  StaffPortfolioRecord,
+  PublicStaffPortfolioItem,
 } from '../../shared/schema';
 import { getAccessToken } from './auth';
 
@@ -1666,5 +1668,71 @@ export const api = {
     if (!res.ok) throw new Error('Gagal memuat data sertifikat publik.');
     return res.json() as Promise<{ current_semester: string; items: PublicAchievementItem[] }>;
   },
+
+  getPublicStaffPortfolios: async (): Promise<{ items: PublicStaffPortfolioItem[] }> => {
+    const res = await fetch('/api/public/staff-portfolios');
+    if (!res.ok) throw new Error('Gagal memuat daftar portofolio staff.');
+    return res.json() as Promise<{ items: PublicStaffPortfolioItem[] }>;
+  },
+
+  savePublicStaffPortfolioLink: async (payload: {
+    staff_key?: string;
+    staff_name: string;
+    unit_name: string;
+    position_title: string;
+    portfolio_title: string;
+    platform: string;
+    portfolio_url: string;
+    bio?: string;
+  }): Promise<{ item: PublicStaffPortfolioItem }> => {
+    const res = await fetch('/api/public/staff-portfolios', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      item?: PublicStaffPortfolioItem;
+      error?: string;
+    };
+    if (!res.ok || !data.item) {
+      throw new Error(data.error || 'Gagal menyimpan tautan portofolio staff.');
+    }
+    return { item: data.item };
+  },
+
+  deletePublicStaffPortfolioLink: async (portfolioId: string): Promise<{ ok: boolean }> => {
+    const res = await fetch(`/api/public/staff-portfolios/${encodeURIComponent(portfolioId)}`, {
+      method: 'DELETE',
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error || 'Gagal menghapus tautan portofolio staff.');
+    }
+    return { ok: true };
+  },
+
+  getStaffPortfolios: () =>
+    apiRequest<{ portfolios: StaffPortfolioRecord[] }>('/api/staff-portfolios'),
+
+  saveStaffPortfolio: (payload: {
+    staff_key?: string;
+    staff_name: string;
+    unit_name: string;
+    position_title: string;
+    portfolio_title: string;
+    platform: string;
+    portfolio_url: string;
+    bio?: string;
+  }) =>
+    apiRequest<{ portfolio: StaffPortfolioRecord }>('/api/staff-portfolios', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteStaffPortfolio: (portfolioId: string) =>
+    apiRequest<{ ok: boolean; portfolio_id: string }>(
+      `/api/staff-portfolios/${encodeURIComponent(portfolioId)}`,
+      { method: 'DELETE' }
+    ),
 };
 

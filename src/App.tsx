@@ -5,6 +5,7 @@ import {
   Award,
   BarChart3,
   Bell,
+  Briefcase,
   Building2,
   Camera,
   CheckSquare,
@@ -60,6 +61,7 @@ import { PerformanceReportsView } from './components/PerformanceReportsView';
 import { PerformanceReviewView } from './components/PerformanceReviewView';
 import { ProcessFlowchartView } from './components/ProcessFlowchartView';
 import { SopManagementView } from './components/SopManagementView';
+import { StaffPortfolioView } from './components/StaffPortfolioView';
 import { UsersView } from './components/UsersView';
 import { WorkAssignmentsView } from './components/WorkAssignmentsView';
 import { WorkInstructionsView } from './components/WorkInstructionsView';
@@ -83,6 +85,7 @@ export type NavTab =
   | 'dashboard'
   | 'strategic_plan'
   | 'units'
+  | 'staff_portfolios'
   | 'job_descriptions'
   | 'business_processes'
   | 'flowcharts'
@@ -139,6 +142,7 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Dashboard', section: 'ORGANISASI & PROSES', icon: LayoutDashboard },
   { id: 'strategic_plan', label: 'Strategic Plan 26/27', section: 'ORGANISASI & PROSES', icon: Compass },
   { id: 'units', label: 'Organisasi & Jabatan', section: 'ORGANISASI & PROSES', icon: Building2 },
+  { id: 'staff_portfolios', label: 'Portofolio Staff GA', section: 'ORGANISASI & PROSES', icon: Briefcase },
   { id: 'job_descriptions', label: 'Job Description', section: 'ORGANISASI & PROSES', icon: FileText },
   { id: 'business_processes', label: 'Business Process', section: 'ORGANISASI & PROSES', icon: GitBranch },
   { id: 'flowcharts', label: 'Process Flowchart', section: 'ORGANISASI & PROSES', icon: Workflow },
@@ -876,6 +880,9 @@ export default function App() {
                 setActiveTab('business_processes');
               }}
             />
+          )}
+          {activeTab === 'staff_portfolios' && (
+            <StaffPortfolioView session={session} onToast={showToast} />
           )}
           {activeTab === 'job_descriptions' && (
             <JobDescriptionsView

@@ -40,6 +40,7 @@ import { GaManagerCvSection } from './GaManagerCvSection';
 import { GaReportingLandingSection } from './GaReportingLandingSection';
 import { GaStrategicPlanLandingSection } from './GaStrategicPlanLandingSection';
 import { OrgStructureLandingSection } from './OrgStructureLandingSection';
+import { StaffPortfolioLandingSection } from './StaffPortfolioLandingSection';
 import lazuardiLogo from '../assets/images/lazuardi-logo.png';
 
 interface LandingPageProps {
@@ -428,7 +429,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             />
           </a>
 
-          <nav className="hidden items-center gap-3.5 text-[13px] font-medium text-slate-600 xl:flex 2xl:gap-5 2xl:text-sm" aria-label="Navigasi landing page">
+          <nav className="hidden items-center gap-2.5 text-[12px] font-medium text-slate-600 xl:flex 2xl:gap-4 2xl:text-[13px]" aria-label="Navigasi landing page">
             <a
               href="#ga-units"
               onClick={(e) => {
@@ -507,6 +508,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
             >
               <span>Document</span>
               <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
+            </a>
+            <a
+              href="#staff-portfolio"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('staff-portfolio');
+              }}
+              className="hover:text-[#14532D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+            >
+              Portofolio Staff
             </a>
             <a
               href="#contact"
@@ -598,6 +609,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
                 <span>Document (Folder Kerja 2026–2027)</span>
                 <ExternalLink className="h-3.5 w-3.5 text-[#14532D]" aria-hidden="true" />
               </a>
+              <button
+                type="button"
+                onClick={() => scrollToSection('staff-portfolio')}
+                className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-slate-700 hover:bg-slate-50 hover:text-[#14532D]"
+              >
+                Portofolio Staff GA
+              </button>
               <button
                 type="button"
                 onClick={() => scrollToSection('contact')}
@@ -1302,8 +1320,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
         {/* 14. Strategic Plan & Implementasi TA 2026/2027 */}
         <GaStrategicPlanLandingSection />
 
-        {/* 15. Call To Action + Contact Section */}
-        <section id="contact" className="bg-[#F4F6F5] py-16 lg:py-20">
+        {/* 15. Portal Portofolio Staff GA */}
+        <StaffPortfolioLandingSection onNavigateLogin={onNavigateLogin} />
+
+        {/* 16. Call To Action + Contact Section */}
+        <section id="contact" className="bg-white py-16 lg:py-20">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:items-stretch">
               {/* CTA Block */}
@@ -1335,7 +1356,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateLogin }) => 
               </div>
 
               {/* Contact / Access Inquiry Form */}
-              <div className="rounded-xl border border-slate-200 bg-white p-8 lg:col-span-6">
+              <div className="rounded-xl border border-slate-200 bg-[#F4F6F5] p-8 lg:col-span-6">
                 <div className="flex items-center gap-2.5">
                   <Mail className="h-5 w-5 text-[#14532D]" />
                   <h3 className="font-display text-lg font-bold text-slate-900">
