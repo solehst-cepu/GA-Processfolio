@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {
   BASELINE_PORTAL_SUMMARY,
+  GA_MANAGER_EMAIL,
   type PublicAchievementItem,
   type PublicPortalSummary,
   type PublicStaffPortfolioItem,
@@ -20,23 +21,90 @@ export interface VerifiedGoogleIdentity {
 interface RuntimeConfig {
   spreadsheetId: string | null;
   driveRootFolderId: string | null;
+  gaManagerSpreadsheetId: string | null;
+  gaManagerDriveRootFolderId: string | null;
   allowedDomain: string;
   adminAllowlist: string[];
 }
 
+const RUNTIME_CONFIG_TMP_PATH = '/tmp/lazuardi-ga-runtime-config.json';
+
 const DEFAULT_ALLOWLIST = [
-  'soleh.st@lazuardi.sch.id',
+  GA_MANAGER_EMAIL,
   ...(process.env.INITIAL_ADMIN_EMAIL
     ? process.env.INITIAL_ADMIN_EMAIL.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
     : []),
 ];
 
+const envSpreadsheetId = process.env.DEFAULT_SPREADSHEET_ID?.trim() || null;
+
+function loadPersistedRuntimeConfig(): Partial<RuntimeConfig> {
+  try {
+    if (fs.existsSync(RUNTIME_CONFIG_TMP_PATH)) {
+      const raw = fs.readFileSync(RUNTIME_CONFIG_TMP_PATH, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<RuntimeConfig>;
+      if (parsed && typeof parsed === 'object') {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore malformed temp cache
+  }
+  return {};
+}
+
+const persistedConfig = loadPersistedRuntimeConfig();
+
 const runtimeConfig: RuntimeConfig = {
-  spreadsheetId: process.env.DEFAULT_SPREADSHEET_ID?.trim() || null,
-  driveRootFolderId: null,
-  allowedDomain: (process.env.ALLOWED_WORKSPACE_DOMAIN?.trim() || 'lazuardi.sch.id').toLowerCase(),
-  adminAllowlist: Array.from(new Set(DEFAULT_ALLOWLIST)),
+  spreadsheetId:
+    envSpreadsheetId ||
+    (typeof persistedConfig.gaManagerSpreadsheetId === 'string' && persistedConfig.gaManagerSpreadsheetId.trim()
+      ? persistedConfig.gaManagerSpreadsheetId.trim()
+      : null) ||
+    (typeof persistedConfig.spreadsheetId === 'string' && persistedConfig.spreadsheetId.trim()
+      ? persistedConfig.spreadsheetId.trim()
+      : null),
+  driveRootFolderId:
+    typeof persistedConfig.gaManagerDriveRootFolderId === 'string' &&
+    persistedConfig.gaManagerDriveRootFolderId.trim()
+      ? persistedConfig.gaManagerDriveRootFolderId.trim()
+      : typeof persistedConfig.driveRootFolderId === 'string' &&
+          persistedConfig.driveRootFolderId.trim()
+        ? persistedConfig.driveRootFolderId.trim()
+        : null,
+  gaManagerSpreadsheetId:
+    envSpreadsheetId ||
+    (typeof persistedConfig.gaManagerSpreadsheetId === 'string' && persistedConfig.gaManagerSpreadsheetId.trim()
+      ? persistedConfig.gaManagerSpreadsheetId.trim()
+      : null),
+  gaManagerDriveRootFolderId:
+    typeof persistedConfig.gaManagerDriveRootFolderId === 'string' &&
+    persistedConfig.gaManagerDriveRootFolderId.trim()
+      ? persistedConfig.gaManagerDriveRootFolderId.trim()
+      : null,
+  allowedDomain:
+    (typeof persistedConfig.allowedDomain === 'string' && persistedConfig.allowedDomain.trim()
+      ? persistedConfig.allowedDomain.trim().toLowerCase()
+      : process.env.ALLOWED_WORKSPACE_DOMAIN?.trim().toLowerCase()) || 'lazuardi.sch.id',
+  adminAllowlist: Array.from(
+    new Set([
+      ...DEFAULT_ALLOWLIST,
+      ...(Array.isArray(persistedConfig.adminAllowlist)
+        ? persistedConfig.adminAllowlist
+            .map((e) => String(e).trim().toLowerCase())
+            .filter(Boolean)
+        : []),
+    ])
+  ),
 };
+
+function persistRuntimeConfig(): void {
+  try {
+    fs.writeFileSync(RUNTIME_CONFIG_TMP_PATH, JSON.stringify(runtimeConfig), 'utf8');
+  } catch {
+    // Ignore read-only filesystem edge cases
+  }
+}
 
 const tokenCache = new Map<string, VerifiedGoogleIdentity>();
 const sheetLocks = new Map<string, Promise<unknown>>();
@@ -49,11 +117,31 @@ export function getRuntimeConfig(): RuntimeConfig {
   };
 }
 
+export function getCanonicalGaManagerSpreadsheetId(): string | null {
+  return runtimeConfig.gaManagerSpreadsheetId || runtimeConfig.spreadsheetId;
+}
+
+export function setCanonicalGaManagerSpreadsheet(
+  spreadsheetId: string | null,
+  driveRootFolderId?: string | null
+) {
+  const cleanId = spreadsheetId ? spreadsheetId.trim() : null;
+  runtimeConfig.gaManagerSpreadsheetId = cleanId;
+  runtimeConfig.spreadsheetId = cleanId;
+  if (driveRootFolderId !== undefined) {
+    const cleanFolder = driveRootFolderId ? driveRootFolderId.trim() : null;
+    runtimeConfig.gaManagerDriveRootFolderId = cleanFolder;
+    runtimeConfig.driveRootFolderId = cleanFolder;
+  }
+  persistRuntimeConfig();
+}
+
 export function setActiveSpreadsheet(spreadsheetId: string | null, driveRootFolderId?: string | null) {
   runtimeConfig.spreadsheetId = spreadsheetId ? spreadsheetId.trim() : null;
   if (driveRootFolderId !== undefined) {
     runtimeConfig.driveRootFolderId = driveRootFolderId ? driveRootFolderId.trim() : null;
   }
+  persistRuntimeConfig();
 }
 
 export function updateDomainPolicy(allowedDomain: string, adminAllowlist: string[]) {
@@ -65,8 +153,9 @@ export function updateDomainPolicy(allowedDomain: string, adminAllowlist: string
     .map((e) => e.trim().toLowerCase())
     .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e));
   if (cleanEmails.length > 0) {
-    runtimeConfig.adminAllowlist = Array.from(new Set(cleanEmails));
+    runtimeConfig.adminAllowlist = Array.from(new Set([GA_MANAGER_EMAIL, ...cleanEmails]));
   }
+  persistRuntimeConfig();
 }
 
 export function isEmailPermitted(email: string): boolean {

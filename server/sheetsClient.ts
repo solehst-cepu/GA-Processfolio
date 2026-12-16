@@ -2,6 +2,7 @@ import {
   DOCUMENT_CATEGORIES,
   DRIVE_ROOT_FOLDER_NAME,
   DRIVE_SUBFOLDERS,
+  GA_MANAGER_EMAIL,
   SPREADSHEET_TITLE,
   UNIT_DRIVE_SUBFOLDERS,
   WORKSHEET_SCHEMAS,
@@ -67,7 +68,13 @@ async function googleFetch<T>(url: string, accessToken: string, init?: RequestIn
 }
 
 interface DriveFilesResponse {
-  files?: Array<{ id: string; name: string; webViewLink?: string }>;
+  files?: Array<{
+    id: string;
+    name: string;
+    webViewLink?: string;
+    modifiedTime?: string;
+    owners?: Array<{ emailAddress?: string }>;
+  }>;
 }
 
 async function findOrCreateDriveFolder(
@@ -356,24 +363,59 @@ export async function trashDriveFile(accessToken: string, driveFileId: string): 
   });
 }
 
-export async function findExistingSpreadsheet(accessToken: string): Promise<{
+export async function getDriveFileOwnerEmails(
+  accessToken: string,
+  fileId: string
+): Promise<string[]> {
+  try {
+    const meta = await googleFetch<{ owners?: Array<{ emailAddress?: string }> }>(
+      `${DRIVE_BASE}/${encodeURIComponent(fileId)}?fields=owners(emailAddress)&supportsAllDrives=true`,
+      accessToken
+    );
+    return (meta.owners ?? [])
+      .map((o) => String(o.emailAddress ?? '').trim().toLowerCase())
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+export async function findExistingSpreadsheet(
+  accessToken: string,
+  preferredOwnerEmail = GA_MANAGER_EMAIL
+): Promise<{
   id: string;
   url: string;
+  ownerEmails: string[];
+  isOwnedByPreferred: boolean;
 } | null> {
   const query = encodeURIComponent(
     `name = '${SPREADSHEET_TITLE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`
   );
   const res = await googleFetch<DriveFilesResponse>(
-    `${DRIVE_BASE}?q=${query}&fields=files(id,name,webViewLink)&pageSize=5`,
+    `${DRIVE_BASE}?q=${query}&includeItemsFromAllDrives=true&supportsAllDrives=true&orderBy=modifiedTime desc&fields=files(id,name,webViewLink,modifiedTime,owners(emailAddress))&pageSize=20`,
     accessToken
   );
-  if (res.files && res.files.length > 0) {
-    return {
-      id: res.files[0].id,
-      url: res.files[0].webViewLink || `https://docs.google.com/spreadsheets/d/${res.files[0].id}`,
-    };
+  const files = res.files ?? [];
+  if (files.length === 0) {
+    return null;
   }
-  return null;
+
+  const targetOwner = preferredOwnerEmail.trim().toLowerCase();
+  const preferredMatch = files.find((f) =>
+    (f.owners ?? []).some((o) => String(o.emailAddress ?? '').trim().toLowerCase() === targetOwner)
+  );
+  const picked = preferredMatch ?? files[0];
+  const ownerEmails = (picked.owners ?? [])
+    .map((o) => String(o.emailAddress ?? '').trim().toLowerCase())
+    .filter(Boolean);
+
+  return {
+    id: picked.id,
+    url: picked.webViewLink || `https://docs.google.com/spreadsheets/d/${picked.id}`,
+    ownerEmails,
+    isOwnedByPreferred: Boolean(preferredMatch),
+  };
 }
 
 interface SpreadsheetMetadata {
@@ -564,6 +606,87 @@ export async function updateSheetRowById(
   });
 }
 
+export async function batchUpdateSheetRowsById(
+  accessToken: string,
+  spreadsheetId: string,
+  sheetName: string,
+  idColumn: string,
+  patches: Array<{ id: string; patch: Record<string, unknown> }>
+): Promise<Record<string, string>[]> {
+  if (patches.length === 0) return [];
+  const schema = WORKSHEET_SCHEMAS.find((s) => s.name === sheetName);
+  if (!schema) throw new Error(`Worksheet ${sheetName} tidak ditemukan pada skema.`);
+
+  return withSheetLock(spreadsheetId, async () => {
+    const res = await googleFetch<{ values?: string[][] }>(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${sheetName}'!A1:AZ2000`)}`,
+      accessToken
+    );
+
+    const rows = res.values ?? [];
+    if (rows.length < 2) {
+      throw new Error(`Data pada worksheet ${sheetName} kosong.`);
+    }
+
+    const currentRow1 = rows[0].map((c) => String(c ?? '').trim());
+    const missingHeaders = schema.headers.filter((h) => !currentRow1.includes(h));
+    const headers = missingHeaders.length > 0 ? [...currentRow1, ...missingHeaders] : currentRow1;
+    const idIdx = headers.indexOf(idColumn);
+    if (idIdx === -1) {
+      throw new Error(`Kolom kunci ${idColumn} tidak ditemukan di ${sheetName}.`);
+    }
+
+    const rowIdxById = new Map<string, number>();
+    for (let i = 1; i < rows.length; i++) {
+      const idVal = (rows[i][idIdx] ?? '').trim();
+      if (idVal) rowIdxById.set(idVal, i);
+    }
+
+    const updates: Array<{ range: string; values: string[][] }> = [];
+    if (missingHeaders.length > 0) {
+      updates.push({ range: `'${sheetName}'!A1`, values: [headers] });
+    }
+
+    const updatedRows: Record<string, string>[] = [];
+    for (const item of patches) {
+      const targetRowIndex = rowIdxById.get(item.id.trim());
+      if (targetRowIndex === undefined) {
+        throw new Error(`Record ${item.id} tidak ditemukan pada ${sheetName}.`);
+      }
+
+      const existingRow = rows[targetRowIndex];
+      const mergedObj: Record<string, string> = {};
+      headers.forEach((h, idx) => {
+        const currentVal = existingRow[idx] ?? '';
+        mergedObj[h] = item.patch[h] !== undefined ? String(item.patch[h]) : String(currentVal);
+      });
+
+      const rowNumber = targetRowIndex + 1;
+      const rowValues = headers.map((h) => sanitizeCellValue(mergedObj[h]));
+      updates.push({
+        range: `'${sheetName}'!A${rowNumber}`,
+        values: [rowValues],
+      });
+      updatedRows.push(mergedObj);
+    }
+
+    await googleFetch(
+      `${SHEETS_BASE}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`,
+      accessToken,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          valueInputOption: 'USER_ENTERED',
+          data: updates,
+        }),
+      }
+    );
+
+    invalidateSpreadsheetCache(spreadsheetId);
+    return updatedRows;
+  });
+}
+
 export async function replaceRowsByField(
   accessToken: string,
   spreadsheetId: string,
@@ -685,7 +808,7 @@ export async function initializeDatabaseAndDrive(
   let spreadsheetUrl = '';
 
   if (!spreadsheetId) {
-    const found = await findExistingSpreadsheet(accessToken);
+    const found = await findExistingSpreadsheet(accessToken, GA_MANAGER_EMAIL);
     if (found) {
       spreadsheetId = found.id;
       spreadsheetUrl = found.url;
@@ -939,13 +1062,14 @@ export async function initializeDatabaseAndDrive(
         },
       ];
 
-      const units: UnitRecord[] = unitDefinitions.map((u) => ({
+      const units: UnitRecord[] = unitDefinitions.map((u, idx) => ({
         unit_id: u.unit_id,
         unit_code: u.unit_code,
         unit_name: u.unit_name,
         head_user_id: u.head_user_id,
         drive_folder_id: folderMap[u.folderKey] || '',
         description: u.description,
+        hierarchy_order: String(idx + 1),
         status: 'Aktif',
         created_at: now,
         created_by: actorEmail,
@@ -957,19 +1081,21 @@ export async function initializeDatabaseAndDrive(
 
     if ((currentData['POSITIONS'] ?? []).length === 0) {
       const positions: PositionRecord[] = [
-        { position_id: 'POS-0001', unit_id: 'UNT-0002', position_code: 'GA-MGR', position_name: 'GA Manager', level: 'Manager', reports_to_position_id: '', purpose: 'Memimpin dan mengawasi seluruh operasi 6 unit General Affairs Sekolah Lazuardi.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0002', unit_id: 'UNT-0001', position_code: 'SEC-HEAD', position_name: 'Kepala Unit Security', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Memastikan keamanan, ketertiban, dan kesiapsiagaan area sekolah 24 jam.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0003', unit_id: 'UNT-0001', position_code: 'SEC-STF', position_name: 'Petugas Security Shift', level: 'Staff', reports_to_position_id: 'POS-0002', purpose: 'Melaksanakan patroli berkala, kontrol akses tamu, dan penjagaan gerbang.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0004', unit_id: 'UNT-0002', position_code: 'RES-HEAD', position_name: 'Kepala Unit Resources', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengelola sarana prasarana, logistik, inventaris, dan pemeliharaan gedung.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0005', unit_id: 'UNT-0002', position_code: 'RES-STF', position_name: 'Teknisi Sarana & Aset', level: 'Staff', reports_to_position_id: 'POS-0004', purpose: 'Melakukan pemeliharaan preventif, perbaikan ringan, dan pencatatan inventaris.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0006', unit_id: 'UNT-0003', position_code: 'DRV-HEAD', position_name: 'Koordinator Driver & Transport', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengatur jadwal perjalanan dinas, kelaikan armada, dan koordinasi driver.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0007', unit_id: 'UNT-0003', position_code: 'DRV-STF', position_name: 'Driver Operasional', level: 'Staff', reports_to_position_id: 'POS-0006', purpose: 'Mengemudikan kendaraan operasional sekolah secara aman dan tepat waktu.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0008', unit_id: 'UNT-0004', position_code: 'IT-HEAD', position_name: 'Kepala Unit IT', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Menjaga ketersediaan infrastruktur jaringan, sistem, dan layanan TIK sekolah.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0009', unit_id: 'UNT-0004', position_code: 'IT-STF', position_name: 'IT Support Sekolah', level: 'Staff', reports_to_position_id: 'POS-0008', purpose: 'Menangani tiket gangguan perangkat kelas, jaringan, dan dukungan guru.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0010', unit_id: 'UNT-0005', position_code: 'KLM-HEAD', position_name: 'Kepala Unit Kantin & Lazmart', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengawasi layanan pangan sehat kantin, kebersihan dapur, dan operasional Lazmart.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0011', unit_id: 'UNT-0005', position_code: 'KLM-STF', position_name: 'Staf Operasional Lazmart', level: 'Staff', reports_to_position_id: 'POS-0010', purpose: 'Melayani transaksi Lazmart, kontrol stok harian, dan inspeksi higienitas.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0012', unit_id: 'UNT-0006', position_code: 'AJS-HEAD', position_name: 'Koordinator Antar Jemput', level: 'Unit Head', reports_to_position_id: 'POS-0001', purpose: 'Mengelola rute shuttle siswa, jadwal penjemputan, dan keselamatan penumpang.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
-        { position_id: 'POS-0013', unit_id: 'UNT-0006', position_code: 'AJS-STF', position_name: 'Pendamping Rute Antar Jemput', level: 'Staff', reports_to_position_id: 'POS-0012', purpose: 'Mencatat absensi naik-turun siswa dan mendampingi keselamatan selama perjalanan.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0014', unit_id: 'UNT-0002', position_code: 'DIR', position_name: 'Direktur', level: 'Direktur', reports_to_position_id: '', hierarchy_order: '1', purpose: 'Menetapkan arah strategis, tata kelola institusi, dan pengawasan manajemen puncak Sekolah Lazuardi.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0015', unit_id: 'UNT-0002', position_code: 'DGM', position_name: 'Deputy General Manager', level: 'Deputy General Manager', reports_to_position_id: 'POS-0014', hierarchy_order: '2', purpose: 'Mengkoordinasikan operasional lintas departemen dan membawahi langsung GA Manager.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0001', unit_id: 'UNT-0002', position_code: 'GA-MGR', position_name: 'GA Manager', level: 'Manager', reports_to_position_id: 'POS-0015', hierarchy_order: '3', purpose: 'Memimpin dan mengawasi seluruh operasi 6 unit General Affairs Sekolah Lazuardi.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0002', unit_id: 'UNT-0001', position_code: 'SEC-HEAD', position_name: 'Kepala Unit Security', level: 'Unit Head', reports_to_position_id: 'POS-0001', hierarchy_order: '1', purpose: 'Memastikan keamanan, ketertiban, dan kesiapsiagaan area sekolah 24 jam.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0003', unit_id: 'UNT-0001', position_code: 'SEC-STF', position_name: 'Petugas Security Shift', level: 'Staff', reports_to_position_id: 'POS-0002', hierarchy_order: '2', purpose: 'Melaksanakan patroli berkala, kontrol akses tamu, dan penjagaan gerbang.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0004', unit_id: 'UNT-0002', position_code: 'RES-HEAD', position_name: 'Kepala Unit Resources', level: 'Unit Head', reports_to_position_id: 'POS-0001', hierarchy_order: '1', purpose: 'Mengelola sarana prasarana, logistik, inventaris, dan pemeliharaan gedung.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0005', unit_id: 'UNT-0002', position_code: 'RES-STF', position_name: 'Teknisi Sarana & Aset', level: 'Staff', reports_to_position_id: 'POS-0004', hierarchy_order: '2', purpose: 'Melakukan pemeliharaan preventif, perbaikan ringan, dan pencatatan inventaris.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0006', unit_id: 'UNT-0003', position_code: 'DRV-HEAD', position_name: 'Koordinator Driver & Transport', level: 'Unit Head', reports_to_position_id: 'POS-0001', hierarchy_order: '1', purpose: 'Mengatur jadwal perjalanan dinas, kelaikan armada, dan koordinasi driver.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0007', unit_id: 'UNT-0003', position_code: 'DRV-STF', position_name: 'Driver Operasional', level: 'Staff', reports_to_position_id: 'POS-0006', hierarchy_order: '2', purpose: 'Mengemudikan kendaraan operasional sekolah secara aman dan tepat waktu.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0008', unit_id: 'UNT-0004', position_code: 'IT-HEAD', position_name: 'Kepala Unit IT', level: 'Unit Head', reports_to_position_id: 'POS-0001', hierarchy_order: '1', purpose: 'Menjaga ketersediaan infrastruktur jaringan, sistem, dan layanan TIK sekolah.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0009', unit_id: 'UNT-0004', position_code: 'IT-STF', position_name: 'IT Support Sekolah', level: 'Staff', reports_to_position_id: 'POS-0008', hierarchy_order: '2', purpose: 'Menangani tiket gangguan perangkat kelas, jaringan, dan dukungan guru.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0010', unit_id: 'UNT-0005', position_code: 'KLM-HEAD', position_name: 'Kepala Unit Kantin & Lazmart', level: 'Unit Head', reports_to_position_id: 'POS-0001', hierarchy_order: '1', purpose: 'Mengawasi layanan pangan sehat kantin, kebersihan dapur, dan operasional Lazmart.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0011', unit_id: 'UNT-0005', position_code: 'KLM-STF', position_name: 'Staf Operasional Lazmart', level: 'Staff', reports_to_position_id: 'POS-0010', hierarchy_order: '2', purpose: 'Melayani transaksi Lazmart, kontrol stok harian, dan inspeksi higienitas.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0012', unit_id: 'UNT-0006', position_code: 'AJS-HEAD', position_name: 'Koordinator Antar Jemput', level: 'Unit Head', reports_to_position_id: 'POS-0001', hierarchy_order: '1', purpose: 'Mengelola rute shuttle siswa, jadwal penjemputan, dan keselamatan penumpang.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
+        { position_id: 'POS-0013', unit_id: 'UNT-0006', position_code: 'AJS-STF', position_name: 'Pendamping Rute Antar Jemput', level: 'Staff', reports_to_position_id: 'POS-0012', hierarchy_order: '2', purpose: 'Mencatat absensi naik-turun siswa dan mendampingi keselamatan selama perjalanan.', status: 'Aktif', created_at: now, created_by: actorEmail, updated_at: now, updated_by: actorEmail },
       ];
       seedPayloads.push({ sheet: 'POSITIONS', rows: positions as unknown as Record<string, unknown>[] });
     }
@@ -1482,7 +1608,7 @@ export async function initializeDatabaseAndDrive(
 }
 
 const migratedSpreadsheets = new Set<string>();
-const SCHEMA_MIGRATION_VERSION = 'v7_staff_portfolios';
+const SCHEMA_MIGRATION_VERSION = 'v8_org_hierarchy_order';
 
 export function buildDefaultScoringConfigs(now: string, actorEmail: string): KpiScoringConfigRecord[] {
   return [

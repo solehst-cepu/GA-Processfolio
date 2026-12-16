@@ -1,16 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Database,
   ExternalLink,
   FolderOpen,
   Link2,
+  Lock,
   RefreshCw,
   Shield,
 } from 'lucide-react';
 import {
   DRIVE_ROOT_FOLDER_NAME,
   DRIVE_SUBFOLDERS,
+  GA_MANAGER_EMAIL,
   SPREADSHEET_TITLE,
   UNIT_DRIVE_SUBFOLDERS,
   WORK_EVIDENCE_ROOT_SUBFOLDER,
@@ -46,6 +48,12 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
     description: string;
   } | null>(null);
 
+  useEffect(() => {
+    setConnectId(session.spreadsheetId || '');
+    setAllowedDomain(session.allowedDomain || 'lazuardi.sch.id');
+    setAllowlistText(session.allowlistEmails.join(', '));
+  }, [session.spreadsheetId, session.allowedDomain, session.allowlistEmails]);
+
   const handleInitialize = async () => {
     setLoadingInit(true);
     try {
@@ -66,6 +74,14 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
 
   const handleConnectExisting = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCanonicalLocked) {
+      onToast(
+        `Database utama sudah dikunci ke database GA Manager (${canonicalOwner}).`,
+        'error'
+      );
+      return;
+    }
+
     const cleaned = connectId.trim();
     if (!cleaned) {
       onToast('Masukkan Spreadsheet ID terlebih dahulu.', 'error');
@@ -107,7 +123,14 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
     }
   };
 
-  const isSuperAdmin = session.user?.role_code === 'SUPER_ADMIN' || session.canInitialize;
+  const canonicalOwner = session.canonicalDatabaseOwnerEmail || GA_MANAGER_EMAIL;
+  const isGaManager = session.email.toLowerCase() === canonicalOwner.toLowerCase();
+  const isCanonicalLocked = Boolean(session.isCanonicalDatabaseLocked && session.spreadsheetId);
+  const canSyncOrInit = Boolean(
+    session.spreadsheetId
+      ? session.user?.role_code === 'SUPER_ADMIN' || session.canInitialize || isGaManager
+      : isGaManager && session.canInitialize
+  );
 
   return (
     <div className="space-y-6">
@@ -140,32 +163,67 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
           )}
         </div>
 
+        {(isCanonicalLocked || session.spreadsheetId) && (
+          <div className="mt-5 flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#14532D]" />
+            <div>
+              <p className="font-semibold text-[#14532D]">
+                Database Terkunci ke Database Utama GA Manager ({canonicalOwner})
+              </p>
+              <p className="mt-0.5 leading-relaxed text-emerald-900">
+                Seluruh akun dengan role <span className="font-mono font-semibold">SUPER_ADMIN</span>{' '}
+                otomatis terhubung ke database tunggal ini saat login tanpa membuat atau berpindah
+                ke database baru.
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-5">
             <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-900">
               <Database className="h-4 w-4 text-[#14532D]" />
-              <span>1. Buat atau Sinkronkan Database Otomatis</span>
+              <span>
+                {session.spreadsheetId
+                  ? '1. Verifikasi & Sinkronkan Database Aktif'
+                  : '1. Inisialisasi Database Utama GA Manager'}
+              </span>
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-600">
-              Membuat spreadsheet <span className="font-mono">{SPREADSHEET_TITLE}</span> (jika belum
-              ada), memastikan {WORKSHEET_SCHEMAS.length} worksheet beserta header terformat rapi,
-              membuat 7 folder unit, subfolder dokumen Drive, serta folder{' '}
-              <span className="font-mono">{WORK_EVIDENCE_ROOT_SUBFOLDER}/</span> privat, dan mengisi
-              data awal jika tabel masih kosong.
+              {session.spreadsheetId ? (
+                <>
+                  Memeriksa kelengkapan {WORKSHEET_SCHEMAS.length} worksheet pada spreadsheet utama{' '}
+                  <span className="font-mono">{SPREADSHEET_TITLE}</span> milik{' '}
+                  <span className="font-mono">{canonicalOwner}</span>, memastikan header terformat
+                  rapi, serta menyinkronkan folder unit Drive tanpa membuat spreadsheet baru.
+                </>
+              ) : (
+                <>
+                  Pembuatan database baru <span className="font-mono">{SPREADSHEET_TITLE}</span> hanya
+                  dilakukan satu kali oleh akun GA Manager (<span className="font-mono">{canonicalOwner}</span>).
+                  {!isGaManager && (
+                    <>
+                      {' '}
+                      Jika GA Manager sudah membuat database sebelumnya, hubungkan Spreadsheet ID-nya
+                      pada panel di samping atau login terlebih dahulu menggunakan akun GA Manager.
+                    </>
+                  )}
+                </>
+              )}
             </p>
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={!isSuperAdmin || loadingInit}
+                disabled={!canSyncOrInit || loadingInit}
                 onClick={() =>
                   setConfirmAction({
                     type: 'init',
                     title: session.spreadsheetId
                       ? `Sinkronkan ${WORKSHEET_SCHEMAS.length} Worksheet & Folder Drive?`
-                      : 'Buat Database & Folder Drive Baru?',
+                      : 'Buat Database Utama GA Manager & Folder Drive?',
                     description: session.spreadsheetId
-                      ? `Sistem akan memeriksa kelengkapan ${WORKSHEET_SCHEMAS.length} worksheet, menambahkan kolom/header yang belum ada, serta membuat folder Drive unit dan subfolder dokumen yang diperlukan tanpa menghapus data eksisting.`
-                      : `Sistem akan membuat spreadsheet "${SPREADSHEET_TITLE}" dan folder "${DRIVE_ROOT_FOLDER_NAME}" pada Google Drive Anda serta mengisi data awal 6 unit.`,
+                      ? `Sistem akan memeriksa kelengkapan ${WORKSHEET_SCHEMAS.length} worksheet pada database utama (${canonicalOwner}), menambahkan kolom/header yang belum ada, serta menyinkronkan folder Drive tanpa menghapus data eksisting.`
+                      : `Sistem akan membuat spreadsheet utama "${SPREADSHEET_TITLE}" dan folder "${DRIVE_ROOT_FOLDER_NAME}" pada Google Drive GA Manager (${canonicalOwner}) serta mengisi data awal.`,
                   })
                 }
                 className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50 whitespace-nowrap shrink-0"
@@ -187,28 +245,38 @@ export const DatabaseSetupPanel: React.FC<DatabaseSetupPanelProps> = ({
           </div>
 
           <form onSubmit={handleConnectExisting} className="rounded-lg border border-slate-200 bg-[#F4F6F5] p-5">
-            <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-900">
-              <Link2 className="h-4 w-4 text-[#14532D]" />
-              <span>2. Hubungkan ke Spreadsheet ID yang Ada</span>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 text-sm font-semibold text-slate-900">
+                <Link2 className="h-4 w-4 text-[#14532D]" />
+                <span>2. Hubungkan ke Database GA Manager</span>
+              </div>
+              {isCanonicalLocked && (
+                <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-[#14532D]">
+                  <Lock className="h-3 w-3" />
+                  Terkunci
+                </span>
+              )}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-slate-600">
-              Tempelkan Spreadsheet ID atau URL lengkap Google Sheets Lazuardi yang sudah dibuat
-              sebelumnya oleh administrator.
+              {isCanonicalLocked
+                ? `Koneksi database telah dikunci ke spreadsheet milik ${canonicalOwner}. Pergantian ke spreadsheet lain dinonaktifkan agar seluruh Super Admin selalu memakai database yang sama.`
+                : `Tempelkan Spreadsheet ID atau URL lengkap Google Sheets utama yang dibuat oleh GA Manager (${canonicalOwner}).`}
             </p>
             <div className="mt-4 flex flex-col gap-2 sm:flex-row">
               <input
                 type="text"
                 value={connectId}
                 onChange={(e) => setConnectId(e.target.value)}
+                disabled={isCanonicalLocked}
                 placeholder="Tempel Spreadsheet ID atau URL Google Sheets..."
-                className="flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#14532D] focus:outline-none"
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#14532D] focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
               />
               <button
                 type="submit"
-                disabled={loadingConnect}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                disabled={loadingConnect || isCanonicalLocked}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                {loadingConnect ? 'Menghubungkan...' : 'Hubungkan'}
+                {isCanonicalLocked ? 'Terkunci' : loadingConnect ? 'Menghubungkan...' : 'Hubungkan'}
               </button>
             </div>
           </form>

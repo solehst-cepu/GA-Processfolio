@@ -1,6 +1,8 @@
 import type { NextFunction, Request, Response, Router } from 'express';
 import express from 'express';
 import {
+  GA_MANAGER_EMAIL,
+  POSITION_LEVELS,
   WORKSHEET_SCHEMAS,
   toPublicPortalSummary,
   type AuditLogRecord,
@@ -22,13 +24,14 @@ import {
   type WorkOrderRecord,
 } from '../shared/schema.ts';
 import {
+  getCanonicalGaManagerSpreadsheetId,
   getPublicPortalSummary,
   getRuntimeConfig,
   hasRolePrivilege,
   isEmailPermitted,
   isGoogleAuthError,
   isValidSpreadsheetId,
-  setActiveSpreadsheet,
+  setCanonicalGaManagerSpreadsheet,
   setPublicPortalSummary,
   updateDomainPolicy,
   verifyGoogleAccessToken,
@@ -37,11 +40,13 @@ import {
 import {
   appendSheetRows,
   batchGetSheets,
+  batchUpdateSheetRowsById,
   ensureAllUnitSubfolders,
   ensureDriveStructure,
   ensurePhase2Migration,
   findExistingSpreadsheet,
   generateNextId,
+  getDriveFileOwnerEmails,
   getSpreadsheetMetadata,
   initializeDatabaseAndDrive,
   readSheetObjects,
@@ -80,11 +85,42 @@ function extractBearerToken(req: Request): string | null {
 }
 
 function resolveRequestedSpreadsheetId(req: Request): string | null {
+  const canonicalId = getCanonicalGaManagerSpreadsheetId();
+  if (canonicalId) {
+    return canonicalId;
+  }
   const headerId = req.headers['x-spreadsheet-id'];
   if (typeof headerId === 'string' && headerId.trim() && isValidSpreadsheetId(headerId)) {
     return headerId.trim();
   }
   return getRuntimeConfig().spreadsheetId;
+}
+
+function validatePositionHierarchyGraph(
+  positions: Array<{ position_id: string; reports_to_position_id: string }>
+): string | null {
+  const parentMap = new Map<string, string>();
+  for (const p of positions) {
+    const pid = p.position_id.trim();
+    const sup = (p.reports_to_position_id || '').trim();
+    if (sup && sup === pid) {
+      return `Jabatan ${pid} tidak dapat melapor ke dirinya sendiri.`;
+    }
+    parentMap.set(pid, sup);
+  }
+  for (const p of positions) {
+    const pid = p.position_id.trim();
+    const visited = new Set<string>([pid]);
+    let cur = parentMap.get(pid) || '';
+    while (cur) {
+      if (visited.has(cur)) {
+        return `Terdeteksi garis pelaporan melingkar (cycle) yang melibatkan jabatan ${cur}.`;
+      }
+      visited.add(cur);
+      cur = parentMap.get(cur) || '';
+    }
+  }
+  return null;
 }
 
 function sendRouteError(res: Response, err: unknown, fallbackMessage: string, defaultStatus = 500) {
@@ -111,27 +147,74 @@ async function requireGoogleAuth(req: Request, res: Response, next: NextFunction
     }
 
     const identity = await verifyGoogleAccessToken(token);
+    const canonicalId = getCanonicalGaManagerSpreadsheetId();
     let spreadsheetId = resolveRequestedSpreadsheetId(req);
+    let usersFromSheet: UserRecord[] | null = null;
+
+    if (spreadsheetId && !canonicalId) {
+      // Verify that an unlocked header/config spreadsheet truly belongs to GA Manager
+      const [candidateUsers, ownerEmails] = await Promise.all([
+        readSheetObjects<UserRecord>(token, spreadsheetId, 'USERS', false).catch((err) => {
+          if (isGoogleAuthError(err)) throw err;
+          return [] as UserRecord[];
+        }),
+        getDriveFileOwnerEmails(token, spreadsheetId).catch(() => [] as string[]),
+      ]);
+      const isGaManagerOwnedOrSeeded =
+        identity.email === GA_MANAGER_EMAIL ||
+        ownerEmails.includes(GA_MANAGER_EMAIL) ||
+        candidateUsers.some(
+          (u) =>
+            u.email.trim().toLowerCase() === GA_MANAGER_EMAIL ||
+            u.created_by.trim().toLowerCase() === GA_MANAGER_EMAIL
+        );
+      if (isGaManagerOwnedOrSeeded) {
+        usersFromSheet = candidateUsers;
+        setCanonicalGaManagerSpreadsheet(spreadsheetId);
+      } else {
+        spreadsheetId = null;
+      }
+    }
 
     if (!spreadsheetId) {
-      const existing = await findExistingSpreadsheet(token).catch((err) => {
+      const existing = await findExistingSpreadsheet(token, GA_MANAGER_EMAIL).catch((err) => {
         if (isGoogleAuthError(err)) throw err;
         return null;
       });
       if (existing) {
-        spreadsheetId = existing.id;
-        setActiveSpreadsheet(existing.id);
+        if (identity.email === GA_MANAGER_EMAIL || existing.isOwnedByPreferred) {
+          spreadsheetId = existing.id;
+          setCanonicalGaManagerSpreadsheet(existing.id);
+        } else {
+          // Verify whether this shared spreadsheet belongs to GA Manager via USERS roster
+          const candidateUsers = await readSheetObjects<UserRecord>(token, existing.id, 'USERS', false).catch(
+            (err) => {
+              if (isGoogleAuthError(err)) throw err;
+              return [] as UserRecord[];
+            }
+          );
+          const hasGaManager = candidateUsers.some(
+            (u) =>
+              u.email.trim().toLowerCase() === GA_MANAGER_EMAIL ||
+              u.created_by.trim().toLowerCase() === GA_MANAGER_EMAIL
+          );
+          if (hasGaManager) {
+            spreadsheetId = existing.id;
+            usersFromSheet = candidateUsers;
+            setCanonicalGaManagerSpreadsheet(existing.id);
+          }
+        }
       }
     }
 
     let userRecord: UserRecord | null = null;
     if (spreadsheetId) {
-      const users = await readSheetObjects<UserRecord>(token, spreadsheetId, 'USERS', false).catch(
-        (err) => {
+      const users =
+        usersFromSheet ??
+        (await readSheetObjects<UserRecord>(token, spreadsheetId, 'USERS', false).catch((err) => {
           if (isGoogleAuthError(err)) throw err;
           return [] as UserRecord[];
-        }
-      );
+        }));
       userRecord =
         users.find((u) => u.email.trim().toLowerCase() === identity.email) ?? null;
     }
@@ -223,8 +306,7 @@ export function createApiRouter(): Router {
       const cfg = getRuntimeConfig();
 
       if (!ctx.spreadsheetId) {
-        const canInit =
-          cfg.adminAllowlist.includes(ctx.identity.email) || isEmailPermitted(ctx.identity.email);
+        const canInit = ctx.identity.email === GA_MANAGER_EMAIL;
         const payload: SessionInfo = {
           authenticated: true,
           email: ctx.identity.email,
@@ -235,6 +317,8 @@ export function createApiRouter(): Router {
           driveRootFolderId: cfg.driveRootFolderId,
           needsSetup: true,
           canInitialize: canInit,
+          canonicalDatabaseOwnerEmail: GA_MANAGER_EMAIL,
+          isCanonicalDatabaseLocked: false,
           user: null,
           unit: null,
           position: null,
@@ -270,9 +354,8 @@ export function createApiRouter(): Router {
       // Check if spreadsheet has 0 users (fresh sheet needing init)
       const needsSetup = !meta || units.length === 0;
       const canInit =
-        cfg.adminAllowlist.includes(ctx.identity.email) ||
-        ctx.userRecord?.role_code === 'SUPER_ADMIN' ||
-        needsSetup;
+        ctx.identity.email === GA_MANAGER_EMAIL ||
+        (Boolean(cfg.gaManagerSpreadsheetId) && ctx.userRecord?.role_code === 'SUPER_ADMIN');
 
       const payload: SessionInfo = {
         authenticated: true,
@@ -284,6 +367,8 @@ export function createApiRouter(): Router {
         driveRootFolderId: cfg.driveRootFolderId,
         needsSetup,
         canInitialize: canInit,
+        canonicalDatabaseOwnerEmail: GA_MANAGER_EMAIL,
+        isCanonicalDatabaseLocked: Boolean(cfg.gaManagerSpreadsheetId),
         user: ctx.userRecord,
         unit,
         position,
@@ -300,7 +385,7 @@ export function createApiRouter(): Router {
   router.post('/setup/initialize', requireGoogleAuth, async (req, res) => {
     try {
       const ctx = req.authCtx!;
-      const cfg = getRuntimeConfig();
+      const canonicalId = getCanonicalGaManagerSpreadsheetId();
       const bodySpreadsheetId =
         typeof req.body?.spreadsheetId === 'string' && req.body.spreadsheetId.trim()
           ? req.body.spreadsheetId.trim()
@@ -317,19 +402,32 @@ export function createApiRouter(): Router {
         return;
       }
 
-      if (!ctx.userRecord && !cfg.adminAllowlist.includes(ctx.identity.email) && !isEmailPermitted(ctx.identity.email)) {
-        res.status(403).json({ error: 'Anda tidak memiliki izin inisialisasi sistem.' });
-        return;
+      // Never allow creating a separate DB if canonical GA Manager DB exists or caller is not GA Manager
+      let targetSpreadsheetId = canonicalId || ctx.spreadsheetId || bodySpreadsheetId;
+      if (!targetSpreadsheetId && ctx.identity.email !== GA_MANAGER_EMAIL) {
+        const existing = await findExistingSpreadsheet(ctx.accessToken, GA_MANAGER_EMAIL).catch(() => null);
+        if (existing && existing.isOwnedByPreferred) {
+          targetSpreadsheetId = existing.id;
+        } else {
+          res.status(403).json({
+            error: `Database utama harus dibuat terlebih dahulu oleh GA Manager (${GA_MANAGER_EMAIL}). Super Admin akan langsung terhubung ke database tersebut tanpa membuat database baru.`,
+          });
+          return;
+        }
+      }
+
+      if (canonicalId && targetSpreadsheetId !== canonicalId) {
+        targetSpreadsheetId = canonicalId;
       }
 
       const result = await initializeDatabaseAndDrive(
         ctx.accessToken,
         ctx.identity.email,
         ctx.identity.name,
-        bodySpreadsheetId || ctx.spreadsheetId
+        targetSpreadsheetId
       );
 
-      setActiveSpreadsheet(result.spreadsheetId, result.driveRootFolderId);
+      setCanonicalGaManagerSpreadsheet(result.spreadsheetId, result.driveRootFolderId);
       res.json(result);
     } catch (err) {
       sendRouteError(res, err, 'Gagal menginisialisasi database.');
@@ -345,10 +443,38 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const canonicalId = getCanonicalGaManagerSpreadsheetId();
+      if (canonicalId && spreadsheetId !== canonicalId) {
+        res.status(403).json({
+          error: `Role Super Admin selalu menggunakan database utama milik GA Manager (${GA_MANAGER_EMAIL}) dan tidak dapat menghubungkan ke database baru atau berbeda.`,
+        });
+        return;
+      }
+
       const meta = await getSpreadsheetMetadata(ctx.accessToken, spreadsheetId);
-      const users = await readSheetObjects<UserRecord>(ctx.accessToken, spreadsheetId, 'USERS', false).catch(
-        () => [] as UserRecord[]
-      );
+      const [users, ownerEmails] = await Promise.all([
+        readSheetObjects<UserRecord>(ctx.accessToken, spreadsheetId, 'USERS', false).catch(
+          () => [] as UserRecord[]
+        ),
+        getDriveFileOwnerEmails(ctx.accessToken, spreadsheetId),
+      ]);
+
+      const isGaManagerOwnedOrSeeded =
+        ctx.identity.email === GA_MANAGER_EMAIL ||
+        ownerEmails.includes(GA_MANAGER_EMAIL) ||
+        users.some(
+          (u) =>
+            u.email.trim().toLowerCase() === GA_MANAGER_EMAIL ||
+            u.created_by.trim().toLowerCase() === GA_MANAGER_EMAIL
+        );
+
+      if (!isGaManagerOwnedOrSeeded) {
+        res.status(403).json({
+          error: `Spreadsheet tujuan bukan milik GA Manager (${GA_MANAGER_EMAIL}). Super Admin harus selalu terhubung ke database utama milik GA Manager.`,
+        });
+        return;
+      }
+
       const caller = users.find((u) => u.email.toLowerCase() === ctx.identity.email);
       if (users.length > 0 && (!caller || caller.status !== 'Aktif')) {
         res.status(403).json({
@@ -357,7 +483,7 @@ export function createApiRouter(): Router {
         return;
       }
 
-      setActiveSpreadsheet(spreadsheetId);
+      setCanonicalGaManagerSpreadsheet(spreadsheetId);
       res.json({
         spreadsheetId,
         title: meta.properties.title,
@@ -1206,6 +1332,9 @@ export function createApiRouter(): Router {
         const s = String(req.body.status);
         if (['Aktif', 'Nonaktif', 'Archived'].includes(s)) patch.status = s;
       }
+      if (req.body?.hierarchy_order !== undefined && ctx.role === 'SUPER_ADMIN') {
+        patch.hierarchy_order = String(req.body.hierarchy_order).trim();
+      }
 
       const updated = await updateSheetRowById(
         ctx.accessToken,
@@ -1287,6 +1416,8 @@ export function createApiRouter(): Router {
         existing.map((p) => p.position_id)
       );
 
+      const hierarchy_order = String(req.body?.hierarchy_order ?? '').trim();
+
       const newPos: PositionRecord = {
         position_id,
         unit_id,
@@ -1294,6 +1425,7 @@ export function createApiRouter(): Router {
         position_name,
         level,
         reports_to_position_id,
+        hierarchy_order,
         purpose,
         status: 'Aktif',
         created_at: now,
@@ -1359,12 +1491,28 @@ export function createApiRouter(): Router {
       if (req.body?.reports_to_position_id !== undefined) {
         patch.reports_to_position_id = String(req.body.reports_to_position_id).trim();
       }
+      if (req.body?.hierarchy_order !== undefined && ctx.role === 'SUPER_ADMIN') {
+        patch.hierarchy_order = String(req.body.hierarchy_order).trim();
+      }
       if (req.body?.purpose !== undefined) patch.purpose = String(req.body.purpose).trim();
       if (req.body?.status !== undefined && ['Aktif', 'Nonaktif', 'Archived'].includes(String(req.body.status))) {
         patch.status = String(req.body.status);
       }
       if (req.body?.unit_id !== undefined && ctx.role === 'SUPER_ADMIN') {
         patch.unit_id = String(req.body.unit_id).trim();
+      }
+
+      if (patch.reports_to_position_id !== undefined) {
+        const simulated = positions.map((p) =>
+          p.position_id === positionId
+            ? { position_id: p.position_id, reports_to_position_id: String(patch.reports_to_position_id) }
+            : { position_id: p.position_id, reports_to_position_id: p.reports_to_position_id }
+        );
+        const cycleError = validatePositionHierarchyGraph(simulated);
+        if (cycleError) {
+          res.status(400).json({ error: cycleError });
+          return;
+        }
       }
 
       const updated = await updateSheetRowById(
@@ -1393,6 +1541,317 @@ export function createApiRouter(): Router {
       sendRouteError(res, err, 'Gagal memperbarui jabatan.');
     }
   });
+
+  // 7b. Super Admin Organization Hierarchy Reordering & Reparenting
+  router.post(
+    '/organization/hierarchy/init-executives',
+    requireGoogleAuth,
+    requireRegisteredUser,
+    async (req, res) => {
+      try {
+        const ctx = req.authCtx!;
+        if (ctx.role !== 'SUPER_ADMIN') {
+          res.status(403).json({
+            error: 'Hanya Super Admin yang memiliki izin untuk mengatur susunan bagan struktur hierarki.',
+          });
+          return;
+        }
+
+        const data = await batchGetSheets(ctx.accessToken, ctx.spreadsheetId!, ['UNITS', 'POSITIONS']);
+        const units = (data['UNITS'] ?? []) as unknown as UnitRecord[];
+        const positions = (data['POSITIONS'] ?? []) as unknown as PositionRecord[];
+        const defaultUnitId =
+          units.find((u) => u.unit_code === 'RES')?.unit_id || units[0]?.unit_id || 'UNT-0002';
+        const now = new Date().toISOString();
+        const schema = WORKSHEET_SCHEMAS.find((s) => s.name === 'POSITIONS')!;
+
+        const existingIds = positions.map((p) => p.position_id);
+        let dirPos =
+          positions.find(
+            (p) =>
+              p.status !== 'Archived' &&
+              (p.position_code.toUpperCase() === 'DIR' ||
+                p.level === 'Direktur' ||
+                p.position_name.trim().toLowerCase() === 'direktur')
+          ) ?? null;
+
+        let dgmPos =
+          positions.find(
+            (p) =>
+              p.status !== 'Archived' &&
+              (p.position_code.toUpperCase() === 'DGM' ||
+                p.level === 'Deputy General Manager' ||
+                p.position_name.toLowerCase().includes('deputy general manager') ||
+                p.position_name.toLowerCase().includes('deputy gm'))
+          ) ?? null;
+
+        const gaMgrPos =
+          positions.find(
+            (p) =>
+              p.status !== 'Archived' &&
+              (p.position_id === 'POS-0001' ||
+                p.position_code.toUpperCase() === 'GA-MGR' ||
+                p.position_name.toLowerCase().includes('ga manager'))
+          ) ?? null;
+
+        const toInsert: PositionRecord[] = [];
+        if (!dirPos) {
+          const newDirId = generateNextId('POS', [...existingIds, ...toInsert.map((r) => r.position_id)]);
+          dirPos = {
+            position_id: newDirId,
+            unit_id: defaultUnitId,
+            position_code: 'DIR',
+            position_name: 'Direktur',
+            level: 'Direktur',
+            reports_to_position_id: '',
+            hierarchy_order: '1',
+            purpose: 'Menetapkan arah strategis, tata kelola institusi, dan pengawasan manajemen puncak Sekolah Lazuardi.',
+            status: 'Aktif',
+            created_at: now,
+            created_by: ctx.identity.email,
+            updated_at: now,
+            updated_by: ctx.identity.email,
+          };
+          toInsert.push(dirPos);
+        }
+
+        if (!dgmPos) {
+          const newDgmId = generateNextId('POS', [...existingIds, ...toInsert.map((r) => r.position_id)]);
+          dgmPos = {
+            position_id: newDgmId,
+            unit_id: defaultUnitId,
+            position_code: 'DGM',
+            position_name: 'Deputy General Manager',
+            level: 'Deputy General Manager',
+            reports_to_position_id: dirPos.position_id,
+            hierarchy_order: '2',
+            purpose: 'Mengkoordinasikan operasional lintas departemen dan membawahi langsung GA Manager.',
+            status: 'Aktif',
+            created_at: now,
+            created_by: ctx.identity.email,
+            updated_at: now,
+            updated_by: ctx.identity.email,
+          };
+          toInsert.push(dgmPos);
+        }
+
+        if (toInsert.length > 0) {
+          await appendSheetRows(
+            ctx.accessToken,
+            ctx.spreadsheetId!,
+            'POSITIONS',
+            schema.headers,
+            toInsert as unknown as Record<string, unknown>[]
+          );
+        }
+
+        if (gaMgrPos && !gaMgrPos.reports_to_position_id) {
+          await updateSheetRowById(
+            ctx.accessToken,
+            ctx.spreadsheetId!,
+            'POSITIONS',
+            'position_id',
+            gaMgrPos.position_id,
+            {
+              reports_to_position_id: dgmPos.position_id,
+              hierarchy_order: gaMgrPos.hierarchy_order || '3',
+              updated_at: now,
+              updated_by: ctx.identity.email,
+            }
+          );
+        }
+
+        await writeAuditLog(ctx.accessToken, ctx.spreadsheetId!, {
+          actorUserId: ctx.userRecord!.user_id,
+          actorEmail: ctx.identity.email,
+          actorRole: ctx.role!,
+          action: 'INIT_EXECUTIVE_HIERARCHY',
+          entityType: 'ORGANIZATION',
+          entityId: ctx.spreadsheetId!,
+          summary: `Mengaktifkan posisi pimpinan (Direktur & Deputy GM) pada bagan struktur hierarki (${toInsert.length} posisi ditambahkan)`,
+        });
+
+        res.json({
+          ok: true,
+          createdCount: toInsert.length,
+          directorPositionId: dirPos.position_id,
+          deputyGmPositionId: dgmPos.position_id,
+        });
+      } catch (err) {
+        sendRouteError(res, err, 'Gagal mendaftarkan posisi pimpinan ke database.');
+      }
+    }
+  );
+
+  router.put(
+    '/organization/hierarchy',
+    requireGoogleAuth,
+    requireRegisteredUser,
+    async (req, res) => {
+      try {
+        const ctx = req.authCtx!;
+        if (ctx.role !== 'SUPER_ADMIN') {
+          res.status(403).json({
+            error: 'Hanya Super Admin yang memiliki izin untuk merubah susunan bagan struktur hierarki.',
+          });
+          return;
+        }
+
+        const unitUpdatesRaw = Array.isArray(req.body?.units) ? req.body.units : [];
+        const positionUpdatesRaw = Array.isArray(req.body?.positions) ? req.body.positions : [];
+
+        if (unitUpdatesRaw.length === 0 && positionUpdatesRaw.length === 0) {
+          res.status(400).json({ error: 'Tidak ada perubahan susunan hierarki yang dikirim.' });
+          return;
+        }
+
+        const data = await batchGetSheets(ctx.accessToken, ctx.spreadsheetId!, ['UNITS', 'POSITIONS']);
+        const existingUnits = (data['UNITS'] ?? []) as unknown as UnitRecord[];
+        const existingPositions = (data['POSITIONS'] ?? []) as unknown as PositionRecord[];
+
+        const unitById = new Map(existingUnits.map((u) => [u.unit_id, u]));
+        const posById = new Map(existingPositions.map((p) => [p.position_id, p]));
+        const now = new Date().toISOString();
+
+        const unitPatches: Array<{ id: string; patch: Record<string, unknown> }> = [];
+        for (const item of unitUpdatesRaw) {
+          const unitId = String(item?.unit_id ?? '').trim();
+          if (!unitId || !unitById.has(unitId)) {
+            res.status(400).json({ error: `Unit ${unitId || '(kosong)'} tidak ditemukan.` });
+            return;
+          }
+          const orderStr = String(item?.hierarchy_order ?? '').trim();
+          if (orderStr && !/^\d+$/.test(orderStr)) {
+            res.status(400).json({ error: `Urutan hierarki unit ${unitId} harus berupa angka.` });
+            return;
+          }
+          unitPatches.push({
+            id: unitId,
+            patch: {
+              hierarchy_order: orderStr,
+              updated_at: now,
+              updated_by: ctx.identity.email,
+            },
+          });
+        }
+
+        const simulatedPosMap = new Map(
+          existingPositions.map((p) => [
+            p.position_id,
+            {
+              position_id: p.position_id,
+              reports_to_position_id: p.reports_to_position_id,
+            },
+          ])
+        );
+
+        const posPatches: Array<{ id: string; patch: Record<string, unknown> }> = [];
+        const allowedLevels = new Set<string>(POSITION_LEVELS);
+        for (const item of positionUpdatesRaw) {
+          const posId = String(item?.position_id ?? '').trim();
+          const currentPos = posById.get(posId);
+          if (!posId || !currentPos) {
+            res.status(400).json({ error: `Jabatan ${posId || '(kosong)'} tidak ditemukan.` });
+            return;
+          }
+
+          const patch: Record<string, unknown> = {
+            updated_at: now,
+            updated_by: ctx.identity.email,
+          };
+
+          if (item.unit_id !== undefined) {
+            const nextUnitId = String(item.unit_id).trim();
+            if (!unitById.has(nextUnitId)) {
+              res.status(400).json({ error: `Unit tujuan ${nextUnitId} tidak ditemukan.` });
+              return;
+            }
+            patch.unit_id = nextUnitId;
+          }
+
+          if (item.level !== undefined) {
+            const nextLevel = String(item.level).trim();
+            if (!allowedLevels.has(nextLevel)) {
+              res.status(400).json({ error: `Level jabatan "${nextLevel}" tidak valid.` });
+              return;
+            }
+            patch.level = nextLevel;
+          }
+
+          if (item.reports_to_position_id !== undefined) {
+            const nextSup = String(item.reports_to_position_id).trim();
+            if (nextSup && !posById.has(nextSup)) {
+              res.status(400).json({ error: `Jabatan atasan ${nextSup} tidak ditemukan.` });
+              return;
+            }
+            patch.reports_to_position_id = nextSup;
+            simulatedPosMap.set(posId, {
+              position_id: posId,
+              reports_to_position_id: nextSup,
+            });
+          }
+
+          if (item.hierarchy_order !== undefined) {
+            const orderStr = String(item.hierarchy_order).trim();
+            if (orderStr && !/^\d+$/.test(orderStr)) {
+              res.status(400).json({ error: `Urutan hierarki jabatan ${posId} harus berupa angka.` });
+              return;
+            }
+            patch.hierarchy_order = orderStr;
+          }
+
+          posPatches.push({ id: posId, patch });
+        }
+
+        const cycleError = validatePositionHierarchyGraph([...simulatedPosMap.values()]);
+        if (cycleError) {
+          res.status(400).json({ error: cycleError });
+          return;
+        }
+
+        if (unitPatches.length > 0) {
+          await batchUpdateSheetRowsById(
+            ctx.accessToken,
+            ctx.spreadsheetId!,
+            'UNITS',
+            'unit_id',
+            unitPatches
+          );
+        }
+        if (posPatches.length > 0) {
+          await batchUpdateSheetRowsById(
+            ctx.accessToken,
+            ctx.spreadsheetId!,
+            'POSITIONS',
+            'position_id',
+            posPatches
+          );
+        }
+
+        await writeAuditLog(ctx.accessToken, ctx.spreadsheetId!, {
+          actorUserId: ctx.userRecord!.user_id,
+          actorEmail: ctx.identity.email,
+          actorRole: ctx.role!,
+          action: 'UPDATE_ORG_HIERARCHY',
+          entityType: 'ORGANIZATION',
+          entityId: ctx.spreadsheetId!,
+          summary: `Super Admin memperbarui susunan bagan struktur hierarki (${posPatches.length} jabatan, ${unitPatches.length} unit)`,
+          details: {
+            updatedPositions: posPatches.map((p) => p.id),
+            updatedUnits: unitPatches.map((u) => u.id),
+          },
+        });
+
+        res.json({
+          ok: true,
+          updatedUnits: unitPatches.length,
+          updatedPositions: posPatches.length,
+        });
+      } catch (err) {
+        sendRouteError(res, err, 'Gagal menyimpan perubahan susunan bagan struktur hierarki.');
+      }
+    }
+  );
 
   // ==========================================================
   // PHASE 2: ORGANIZATION, ASSIGNMENTS, JOB DESCRIPTIONS,

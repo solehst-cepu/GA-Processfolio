@@ -11,6 +11,7 @@ export interface SheetDefinition {
 
 export const SPREADSHEET_TITLE = 'LAZUARDI_GA_PROCESSFOLIO_DATABASE';
 export const DRIVE_ROOT_FOLDER_NAME = 'LAZUARDI_GA_PROCESSFOLIO';
+export const GA_MANAGER_EMAIL = 'soleh.st@lazuardi.sch.id';
 
 export const DRIVE_SUBFOLDERS = [
   { key: 'SECURITY', folderName: 'SECURITY', unitCode: 'SEC', unitName: 'Security' },
@@ -335,6 +336,7 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'head_user_id',
       'drive_folder_id',
       'description',
+      'hierarchy_order',
       'status',
       'created_at',
       'created_by',
@@ -353,6 +355,7 @@ export const WORKSHEET_SCHEMAS: SheetDefinition[] = [
       'position_name',
       'level',
       'reports_to_position_id',
+      'hierarchy_order',
       'purpose',
       'status',
       'created_at',
@@ -1324,6 +1327,17 @@ export interface RoleRecord {
   updated_by: string;
 }
 
+export const POSITION_LEVELS = [
+  'Direktur',
+  'Deputy General Manager',
+  'Manager',
+  'Unit Head',
+  'Koordinator',
+  'Staff',
+] as const;
+
+export type PositionLevel = (typeof POSITION_LEVELS)[number];
+
 export interface UnitRecord {
   unit_id: string;
   unit_code: string;
@@ -1331,6 +1345,7 @@ export interface UnitRecord {
   head_user_id: string;
   drive_folder_id: string;
   description: string;
+  hierarchy_order?: string;
   status: string;
   created_at: string;
   created_by: string;
@@ -1345,6 +1360,7 @@ export interface PositionRecord {
   position_name: string;
   level: string;
   reports_to_position_id: string;
+  hierarchy_order?: string;
   purpose: string;
   status: string;
   created_at: string;
@@ -1731,6 +1747,8 @@ export interface SessionInfo {
   driveRootFolderId?: string | null;
   needsSetup: boolean;
   canInitialize: boolean;
+  canonicalDatabaseOwnerEmail?: string;
+  isCanonicalDatabaseLocked?: boolean;
   user: UserRecord | null;
   unit: UnitRecord | null;
   position: PositionRecord | null;

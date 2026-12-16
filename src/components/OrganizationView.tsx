@@ -1,8 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Briefcase,
   Building2,
+  Check,
   ChevronRight,
+  CornerDownRight,
   Edit3,
   ExternalLink,
   FileText,
@@ -10,18 +16,20 @@ import {
   Network,
   Plus,
   Power,
+  RotateCcw,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
-import type {
-  BusinessProcessRecord,
-  EmployeeAssignmentRecord,
-  JobDescriptionRecord,
-  PositionRecord,
-  SessionInfo,
-  UnitRecord,
-  UserRecord,
+import {
+  POSITION_LEVELS,
+  type BusinessProcessRecord,
+  type EmployeeAssignmentRecord,
+  type JobDescriptionRecord,
+  type PositionRecord,
+  type SessionInfo,
+  type UnitRecord,
+  type UserRecord,
 } from '../../shared/schema';
 import { api } from '../lib/api';
 import { ConfirmModal } from './ConfirmModal';
@@ -89,6 +97,13 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
 
   const [saving, setSaving] = useState(false);
 
+  // Super Admin Hierarchy Edit Mode State
+  const [hierarchyEditMode, setHierarchyEditMode] = useState(false);
+  const [draftUnits, setDraftUnits] = useState<UnitRecord[]>([]);
+  const [draftPositions, setDraftPositions] = useState<PositionRecord[]>([]);
+  const [savingHierarchy, setSavingHierarchy] = useState(false);
+  const [initExecLoading, setInitExecLoading] = useState(false);
+
   const callerRole = session.user?.role_code || 'STAFF';
   const isSuperAdmin = callerRole === 'SUPER_ADMIN';
   const canManageOrg = callerRole === 'SUPER_ADMIN' || callerRole === 'UNIT_HEAD';
@@ -114,9 +129,12 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
     void loadData();
   }, [loadData]);
 
+  const activeUnits = hierarchyEditMode ? draftUnits : units;
+  const activePositions = hierarchyEditMode ? draftPositions : positions;
+
   const userMap = useMemo(() => new Map(users.map((u) => [u.user_id, u])), [users]);
-  const unitMap = useMemo(() => new Map(units.map((u) => [u.unit_id, u])), [units]);
-  const posMap = useMemo(() => new Map(positions.map((p) => [p.position_id, p])), [positions]);
+  const unitMap = useMemo(() => new Map(activeUnits.map((u) => [u.unit_id, u])), [activeUnits]);
+  const posMap = useMemo(() => new Map(activePositions.map((p) => [p.position_id, p])), [activePositions]);
 
   const activeUsersByPosition = useMemo(() => {
     const map = new Map<string, UserRecord[]>();
@@ -147,16 +165,369 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
     return map;
   }, [users, assignments, userMap]);
 
+  const parseOrder = (raw?: string) => {
+    const n = parseInt((raw || '').trim(), 10);
+    return Number.isFinite(n) && n > 0 ? n : Number.MAX_SAFE_INTEGER;
+  };
+
+  const levelRank = useCallback((lvl: string) => {
+    const normalized = lvl.trim().toLowerCase();
+    if (normalized === 'direktur') return 1;
+    if (normalized === 'deputy general manager' || normalized === 'deputy gm') return 2;
+    if (normalized === 'manager') return 3;
+    if (normalized === 'unit head') return 4;
+    if (normalized === 'koordinator') return 5;
+    if (normalized === 'staff') return 6;
+    return 7;
+  }, []);
+
+  const isExecutiveLevel = useCallback((lvl: string) => {
+    const normalized = lvl.trim().toLowerCase();
+    return (
+      normalized === 'direktur' ||
+      normalized === 'deputy general manager' ||
+      normalized === 'deputy gm' ||
+      normalized === 'manager'
+    );
+  }, []);
+
+  const sortUnitsList = useCallback(
+    (list: UnitRecord[]) =>
+      [...list].sort((a, b) => {
+        const diff = parseOrder(a.hierarchy_order) - parseOrder(b.hierarchy_order);
+        if (diff !== 0) return diff;
+        return a.unit_id.localeCompare(b.unit_id);
+      }),
+    []
+  );
+
+  const sortPositionsList = useCallback(
+    (list: PositionRecord[]) =>
+      [...list].sort((a, b) => {
+        const diff = parseOrder(a.hierarchy_order) - parseOrder(b.hierarchy_order);
+        if (diff !== 0) return diff;
+        const lvlDiff = levelRank(a.level) - levelRank(b.level);
+        if (lvlDiff !== 0) return lvlDiff;
+        return a.position_code.localeCompare(b.position_code);
+      }),
+    [levelRank]
+  );
+
+  const sortedUnits = useMemo(() => sortUnitsList(activeUnits), [activeUnits, sortUnitsList]);
+
   const filteredPositions = useMemo(() => {
-    return positions.filter((p) => unitFilter === 'ALL' || p.unit_id === unitFilter);
-  }, [positions, unitFilter]);
+    return sortPositionsList(
+      activePositions.filter((p) => unitFilter === 'ALL' || p.unit_id === unitFilter)
+    );
+  }, [activePositions, unitFilter, sortPositionsList]);
+
+  const directorPosition = useMemo(() => {
+    return (
+      activePositions.find(
+        (p) =>
+          p.position_code.toUpperCase() === 'DIR' ||
+          p.level.trim().toLowerCase() === 'direktur' ||
+          p.position_name.trim().toLowerCase() === 'direktur'
+      ) ?? null
+    );
+  }, [activePositions]);
+
+  const deputyGmPosition = useMemo(() => {
+    return (
+      activePositions.find(
+        (p) =>
+          p.position_code.toUpperCase() === 'DGM' ||
+          p.level.trim().toLowerCase() === 'deputy general manager' ||
+          p.position_name.toLowerCase().includes('deputy general manager') ||
+          p.position_name.toLowerCase().includes('deputy gm')
+      ) ?? null
+    );
+  }, [activePositions]);
 
   const topManagerPosition = useMemo(() => {
     return (
-      positions.find((p) => p.position_id === 'POS-0001' || (!p.reports_to_position_id && p.level === 'Manager')) ??
-      null
+      activePositions.find(
+        (p) =>
+          p.position_id === 'POS-0001' ||
+          p.position_code.toUpperCase() === 'GA-MGR' ||
+          p.position_name.toLowerCase().includes('ga manager') ||
+          (!p.reports_to_position_id &&
+            p.level === 'Manager' &&
+            p.position_id !== directorPosition?.position_id &&
+            p.position_id !== deputyGmPosition?.position_id)
+      ) ?? null
     );
-  }, [positions]);
+  }, [activePositions, directorPosition?.position_id, deputyGmPosition?.position_id]);
+
+  // Dynamic Executive Spine Positions (Direktur -> Deputy GM -> Manager / custom top-level nodes)
+  const executivePositions = useMemo(() => {
+    const list = activePositions.filter(
+      (p) =>
+        p.status !== 'Archived' &&
+        (isExecutiveLevel(p.level) ||
+          p.position_id === directorPosition?.position_id ||
+          p.position_id === deputyGmPosition?.position_id ||
+          p.position_id === topManagerPosition?.position_id)
+    );
+    return sortPositionsList(list);
+  }, [
+    activePositions,
+    isExecutiveLevel,
+    directorPosition?.position_id,
+    deputyGmPosition?.position_id,
+    topManagerPosition?.position_id,
+    sortPositionsList,
+  ]);
+
+  const executivePositionIds = useMemo(
+    () => new Set(executivePositions.map((p) => p.position_id)),
+    [executivePositions]
+  );
+
+  // Build ordered executive tiers top-down by reports_to_position_id
+  const executiveTiers = useMemo(() => {
+    const tiers: PositionRecord[][] = [];
+    const placed = new Set<string>();
+
+    const roots = sortPositionsList(
+      executivePositions.filter(
+        (p) => !p.reports_to_position_id || !executivePositionIds.has(p.reports_to_position_id)
+      )
+    );
+
+    let currentTier = roots.length > 0 ? roots : executivePositions.slice(0, 1);
+    while (currentTier.length > 0) {
+      tiers.push(currentTier);
+      currentTier.forEach((p) => placed.add(p.position_id));
+      const parentIds = new Set(currentTier.map((p) => p.position_id));
+      const nextTier = sortPositionsList(
+        executivePositions.filter(
+          (p) => !placed.has(p.position_id) && parentIds.has(p.reports_to_position_id)
+        )
+      );
+      currentTier = nextTier;
+    }
+
+    const leftovers = sortPositionsList(executivePositions.filter((p) => !placed.has(p.position_id)));
+    if (leftovers.length > 0) {
+      tiers.push(leftovers);
+    }
+    return tiers;
+  }, [executivePositions, executivePositionIds, sortPositionsList]);
+
+  const wouldCreateCycle = useCallback(
+    (sourceList: PositionRecord[], childId: string, candidateParentId: string) => {
+      if (!candidateParentId) return false;
+      if (childId === candidateParentId) return true;
+      const parentLookup = new Map(sourceList.map((p) => [p.position_id, p.reports_to_position_id]));
+      const visited = new Set<string>([childId]);
+      let cur: string | undefined = candidateParentId;
+      while (cur) {
+        if (visited.has(cur)) return true;
+        visited.add(cur);
+        cur = parentLookup.get(cur);
+      }
+      return false;
+    },
+    []
+  );
+
+  const enterHierarchyEditMode = () => {
+    if (!isSuperAdmin) return;
+    const orderedUnits = sortUnitsList(units).map((u, idx) => ({
+      ...u,
+      hierarchy_order: u.hierarchy_order?.trim() ? u.hierarchy_order : String(idx + 1),
+    }));
+    const orderedPositions = sortPositionsList(positions).map((p, idx) => ({
+      ...p,
+      hierarchy_order: p.hierarchy_order?.trim() ? p.hierarchy_order : String(idx + 1),
+    }));
+    setDraftUnits(orderedUnits);
+    setDraftPositions(orderedPositions);
+    setSelectedPosition(null);
+    setHierarchyEditMode(true);
+  };
+
+  const cancelHierarchyEditMode = () => {
+    setHierarchyEditMode(false);
+    setDraftUnits([]);
+    setDraftPositions([]);
+  };
+
+  const handleInitExecutives = async () => {
+    if (!isSuperAdmin) return;
+    setInitExecLoading(true);
+    try {
+      const res = await api.initExecutiveHierarchy();
+      const refreshed = await api.getOrganizationStructure();
+      setUnits(refreshed.units);
+      setPositions(refreshed.positions);
+      setUsers(refreshed.users);
+      setAssignments(refreshed.assignments);
+      setJds(refreshed.jobDescriptions);
+      setBps(refreshed.businessProcesses);
+      setDraftUnits(
+        sortUnitsList(refreshed.units).map((u, idx) => ({
+          ...u,
+          hierarchy_order: u.hierarchy_order?.trim() ? u.hierarchy_order : String(idx + 1),
+        }))
+      );
+      setDraftPositions(
+        sortPositionsList(refreshed.positions).map((p, idx) => ({
+          ...p,
+          hierarchy_order: p.hierarchy_order?.trim() ? p.hierarchy_order : String(idx + 1),
+        }))
+      );
+      onToast(
+        res.createdCount > 0
+          ? 'Posisi Direktur & Deputy General Manager berhasil ditambahkan ke database agar dapat diatur.'
+          : 'Posisi pimpinan sudah terdaftar dan disinkronkan.'
+      );
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Gagal mendaftarkan posisi pimpinan ke database.',
+        'error'
+      );
+    } finally {
+      setInitExecLoading(false);
+    }
+  };
+
+  const updateDraftPosition = (
+    positionId: string,
+    patch: Partial<Pick<PositionRecord, 'unit_id' | 'level' | 'reports_to_position_id' | 'hierarchy_order'>>
+  ) => {
+    setDraftPositions((prev) => {
+      if (
+        patch.reports_to_position_id !== undefined &&
+        wouldCreateCycle(prev, positionId, patch.reports_to_position_id)
+      ) {
+        onToast('Perubahan ditolak: garis pelaporan tidak boleh membentuk siklus melingkar.', 'error');
+        return prev;
+      }
+      return prev.map((p) => (p.position_id === positionId ? { ...p, ...patch } : p));
+    });
+  };
+
+  const movePositionOrder = (positionId: string, direction: -1 | 1, scopeIds: string[]) => {
+    if (scopeIds.length < 2) return;
+    const idx = scopeIds.indexOf(positionId);
+    const swapIdx = idx + direction;
+    if (idx === -1 || swapIdx < 0 || swapIdx >= scopeIds.length) return;
+
+    const reordered = [...scopeIds];
+    [reordered[idx], reordered[swapIdx]] = [reordered[swapIdx], reordered[idx]];
+
+    const orderById = new Map<string, string>();
+    reordered.forEach((id, i) => orderById.set(id, String(i + 1)));
+
+    setDraftPositions((prev) =>
+      prev.map((p) =>
+        orderById.has(p.position_id) ? { ...p, hierarchy_order: orderById.get(p.position_id)! } : p
+      )
+    );
+  };
+
+  const moveUnitOrder = (unitId: string, direction: -1 | 1) => {
+    const orderedIds = sortedUnits.map((u) => u.unit_id);
+    const idx = orderedIds.indexOf(unitId);
+    const swapIdx = idx + direction;
+    if (idx === -1 || swapIdx < 0 || swapIdx >= orderedIds.length) return;
+
+    [orderedIds[idx], orderedIds[swapIdx]] = [orderedIds[swapIdx], orderedIds[idx]];
+    const orderById = new Map<string, string>();
+    orderedIds.forEach((id, i) => orderById.set(id, String(i + 1)));
+
+    setDraftUnits((prev) =>
+      prev.map((u) =>
+        orderById.has(u.unit_id) ? { ...u, hierarchy_order: orderById.get(u.unit_id)! } : u
+      )
+    );
+  };
+
+  const hierarchyChangesCount = useMemo(() => {
+    if (!hierarchyEditMode) return 0;
+    const origUnitMap = new Map(units.map((u) => [u.unit_id, u]));
+    const origPosMap = new Map(positions.map((p) => [p.position_id, p]));
+    let count = 0;
+
+    for (const du of draftUnits) {
+      const orig = origUnitMap.get(du.unit_id);
+      if (orig && (orig.hierarchy_order || '') !== (du.hierarchy_order || '')) count++;
+    }
+    for (const dp of draftPositions) {
+      const orig = origPosMap.get(dp.position_id);
+      if (
+        orig &&
+        (orig.unit_id !== dp.unit_id ||
+          orig.level !== dp.level ||
+          orig.reports_to_position_id !== dp.reports_to_position_id ||
+          (orig.hierarchy_order || '') !== (dp.hierarchy_order || ''))
+      ) {
+        count++;
+      }
+    }
+    return count;
+  }, [hierarchyEditMode, draftUnits, draftPositions, units, positions]);
+
+  const handleSaveHierarchy = async () => {
+    if (!isSuperAdmin) return;
+    const origUnitMap = new Map(units.map((u) => [u.unit_id, u]));
+    const origPosMap = new Map(positions.map((p) => [p.position_id, p]));
+
+    const changedUnits = draftUnits
+      .filter((du) => {
+        const orig = origUnitMap.get(du.unit_id);
+        return orig && (orig.hierarchy_order || '') !== (du.hierarchy_order || '');
+      })
+      .map((du) => ({
+        unit_id: du.unit_id,
+        hierarchy_order: du.hierarchy_order || '',
+      }));
+
+    const changedPositions = draftPositions
+      .filter((dp) => {
+        const orig = origPosMap.get(dp.position_id);
+        return (
+          orig &&
+          (orig.unit_id !== dp.unit_id ||
+            orig.level !== dp.level ||
+            orig.reports_to_position_id !== dp.reports_to_position_id ||
+            (orig.hierarchy_order || '') !== (dp.hierarchy_order || ''))
+        );
+      })
+      .map((dp) => ({
+        position_id: dp.position_id,
+        unit_id: dp.unit_id,
+        level: dp.level,
+        reports_to_position_id: dp.reports_to_position_id,
+        hierarchy_order: dp.hierarchy_order || '',
+      }));
+
+    if (changedUnits.length === 0 && changedPositions.length === 0) {
+      setHierarchyEditMode(false);
+      onToast('Tidak ada perubahan susunan hierarki.');
+      return;
+    }
+
+    setSavingHierarchy(true);
+    try {
+      await api.updateOrganizationHierarchy({
+        units: changedUnits,
+        positions: changedPositions,
+      });
+      setHierarchyEditMode(false);
+      await loadData();
+      onToast('Susunan bagan struktur hierarki berhasil diperbarui dan disimpan.');
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Gagal menyimpan susunan bagan struktur hierarki.',
+        'error'
+      );
+    } finally {
+      setSavingHierarchy(false);
+    }
+  };
 
   // Unit handlers
   const openCreateUnit = () => {
@@ -254,7 +625,7 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
     setSaving(true);
     try {
       if (editingPos) {
-        await api.updatePosition(editingPos.position_id, {
+        const res = await api.updatePosition(editingPos.position_id, {
           unit_id: posUnitId,
           position_code: posCode,
           position_name: posName,
@@ -262,9 +633,14 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
           reports_to_position_id: posSuperiorId,
           purpose: posPurpose,
         });
+        if (hierarchyEditMode) {
+          setDraftPositions((prev) =>
+            prev.map((p) => (p.position_id === res.position.position_id ? res.position : p))
+          );
+        }
         onToast(`Jabatan ${posName} berhasil diperbarui.`);
       } else {
-        await api.createPosition({
+        const res = await api.createPosition({
           unit_id: posUnitId,
           position_code: posCode,
           position_name: posName,
@@ -272,6 +648,9 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
           reports_to_position_id: posSuperiorId,
           purpose: posPurpose,
         });
+        if (hierarchyEditMode) {
+          setDraftPositions((prev) => [...prev, res.position]);
+        }
         onToast(`Jabatan baru ${posName} berhasil ditambahkan.`);
       }
       setPosModalOpen(false);
@@ -346,13 +725,6 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
         await loadData();
       },
     });
-  };
-
-  const levelRank = (lvl: string) => {
-    if (lvl === 'Manager') return 1;
-    if (lvl === 'Unit Head') return 2;
-    if (lvl === 'Koordinator') return 3;
-    return 4;
   };
 
   return (
@@ -441,51 +813,415 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
           {/* TAB 1: HIERARCHICAL ORG CHART */}
           {subTab === 'structure' && (
             <div className="space-y-6">
-              {/* Top Node: GA MANAGER */}
-              {topManagerPosition && (
-                <div className="flex flex-col items-center">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedPosition(topManagerPosition)}
-                    className="w-full max-w-md rounded-xl border-2 border-[#14532D] bg-white p-5 text-left transition-shadow hover:shadow-md"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="font-mono text-[11px] font-semibold text-[#14532D]">
-                          {topManagerPosition.position_code} · Pimpinan General Affairs
-                        </p>
-                        <h3 className="mt-1 text-base font-bold text-slate-900">
-                          {topManagerPosition.position_name}
-                        </h3>
-                      </div>
-                      <span className="text-xs font-semibold text-[#14532D]">Lihat Detail →</span>
-                    </div>
-                    <p className="mt-2 text-xs text-slate-600">
-                      {topManagerPosition.purpose || 'Memimpin koordinasi seluruh unit operasional General Affairs.'}
+              {/* Super Admin Hierarchy Adjustment Toolbar */}
+              {isSuperAdmin && (
+                <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      {hierarchyEditMode
+                        ? 'Mode Edit Susunan Bagan Struktur Hierarki Aktif'
+                        : 'Kontrol Susunan Bagan Struktur Hierarki (Super Admin)'}
                     </p>
-                    <div className="mt-3 border-t border-slate-100 pt-2.5 text-xs text-slate-700">
-                      Pejabat:{' '}
-                      <span className="font-semibold text-slate-900">
-                        {(activeUsersByPosition.get(topManagerPosition.position_id) ?? [])
-                          .map((u) => u.full_name)
-                          .join(', ') || 'Belum ditetapkan'}
-                      </span>
-                    </div>
-                  </button>
-                  <div className="h-6 w-px bg-slate-300" aria-hidden="true" />
+                    <p className="mt-0.5 text-xs text-slate-600">
+                      {hierarchyEditMode
+                        ? 'Atur urutan posisi (↑/↓), urutan unit (←/→), level jabatan, unit kerja, atau garis pelaporan "Melapor Ke" langsung pada bagan di bawah lalu simpan.'
+                        : 'Aktifkan mode edit jika posisi pimpinan, atasan langsung, atau urutan unit pada bagan perlu diperbaiki.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!hierarchyEditMode ? (
+                      <button
+                        type="button"
+                        onClick={enterHierarchyEditMode}
+                        className="inline-flex items-center gap-2 rounded-lg bg-[#14532D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] whitespace-nowrap"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        <span>Atur Susunan Hierarki</span>
+                      </button>
+                    ) : (
+                      <>
+                        {(!directorPosition || !deputyGmPosition) && (
+                          <button
+                            type="button"
+                            disabled={initExecLoading || savingHierarchy}
+                            onClick={() => void handleInitExecutives()}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>
+                              {initExecLoading
+                                ? 'Mendaftarkan...'
+                                : 'Daftarkan Direktur & DGM ke DB'}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={savingHierarchy}
+                          onClick={cancelHierarchyEditMode}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Batal</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingHierarchy}
+                          onClick={() => void handleSaveHierarchy()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#14532D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>
+                            {savingHierarchy
+                              ? 'Menyimpan...'
+                              : hierarchyChangesCount > 0
+                                ? `Simpan Susunan (${hierarchyChangesCount})`
+                                : 'Simpan Susunan'}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
 
+              {/* Executive Hierarchy Spine (Dynamic based on reports_to_position_id & hierarchy_order) */}
+              <div className="flex flex-col items-center">
+                {!directorPosition && (
+                  <>
+                    <div className="w-full max-w-md rounded-xl border border-slate-300 bg-white p-4 text-left">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-mono text-[11px] font-semibold text-slate-500">
+                            DIR · Pimpinan Eksekutif Lazuardi
+                          </p>
+                          <h3 className="mt-1 text-base font-bold text-slate-900">Direktur</h3>
+                        </div>
+                        {hierarchyEditMode && isSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={initExecLoading}
+                            onClick={() => void handleInitExecutives()}
+                            className="rounded-md border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#14532D] hover:bg-slate-50 shrink-0"
+                          >
+                            Aktifkan Edit
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600">
+                        Menetapkan arah strategis, kebijakan institusi, dan pengawasan manajemen
+                        puncak Sekolah Lazuardi.
+                      </p>
+                      <div className="mt-2.5 border-t border-slate-100 pt-2 text-xs text-slate-700">
+                        Pejabat: <span className="font-semibold text-slate-900">Mustafa Kamil</span>
+                      </div>
+                    </div>
+                    <div className="h-5 w-px bg-slate-300" aria-hidden="true" />
+                  </>
+                )}
+
+                {!deputyGmPosition && (
+                  <>
+                    <div className="w-full max-w-md rounded-xl border border-slate-300 bg-white p-4 text-left">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="font-mono text-[11px] font-semibold text-slate-500">
+                            DGM · Melapor ke Direktur
+                          </p>
+                          <h3 className="mt-1 text-base font-bold text-slate-900">
+                            Deputy General Manager
+                          </h3>
+                        </div>
+                        {hierarchyEditMode && isSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={initExecLoading}
+                            onClick={() => void handleInitExecutives()}
+                            className="rounded-md border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-[#14532D] hover:bg-slate-50 shrink-0"
+                          >
+                            Aktifkan Edit
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600">
+                        Mengkoordinasikan manajemen operasional sekolah dan membawahi langsung
+                        General Affairs Manager.
+                      </p>
+                      <div className="mt-2.5 border-t border-slate-100 pt-2 text-xs text-slate-700">
+                        Pejabat: <span className="font-semibold text-slate-900">Andini Fitriani</span>
+                      </div>
+                    </div>
+                    <div className="h-5 w-px bg-slate-300" aria-hidden="true" />
+                  </>
+                )}
+
+                {executiveTiers.map((tier, tierIdx) => {
+                  const tierIds = tier.map((t) => t.position_id);
+                  return (
+                    <React.Fragment key={`exec-tier-${tierIdx}`}>
+                      <div
+                        className={`flex w-full justify-center ${
+                          tier.length === 1 ? '' : 'flex-wrap gap-4'
+                        }`}
+                      >
+                        {tier.map((execPos, cardIdx) => {
+                          const holders = activeUsersByPosition.get(execPos.position_id) ?? [];
+                          const superior = posMap.get(execPos.reports_to_position_id);
+                          const defaultHolder =
+                            execPos.position_id === directorPosition?.position_id
+                              ? 'Mustafa Kamil'
+                              : execPos.position_id === deputyGmPosition?.position_id
+                                ? 'Andini Fitriani'
+                                : execPos.position_id === topManagerPosition?.position_id
+                                  ? 'Soleh Sohibudin'
+                                  : 'Belum ditetapkan';
+                          const superiorLabel = superior
+                            ? `Melapor ke ${superior.position_name}`
+                            : execPos.position_id === topManagerPosition?.position_id && !deputyGmPosition
+                              ? 'Melapor ke Deputy General Manager'
+                              : execPos.position_id === deputyGmPosition?.position_id && !directorPosition
+                                ? 'Melapor ke Direktur'
+                                : 'Pimpinan Eksekutif Lazuardi';
+                          const isPrimaryManagerCard =
+                            execPos.position_id === topManagerPosition?.position_id ||
+                            execPos.level.trim().toLowerCase() === 'manager';
+
+                          if (!hierarchyEditMode) {
+                            return (
+                              <button
+                                key={execPos.position_id}
+                                type="button"
+                                onClick={() => setSelectedPosition(execPos)}
+                                className={`w-full max-w-md rounded-xl bg-white p-4 text-left transition-shadow hover:shadow-md ${
+                                  isPrimaryManagerCard
+                                    ? 'border-2 border-[#14532D]'
+                                    : 'border border-slate-300 hover:border-[#14532D]'
+                                }`}
+                              >
+                                <div className="flex items-start justify-between gap-3">
+                                  <div>
+                                    <p
+                                      className={`font-mono text-[11px] font-semibold ${
+                                        isPrimaryManagerCard ? 'text-[#14532D]' : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {execPos.position_code} · {superiorLabel}
+                                    </p>
+                                    <h3 className="mt-1 text-base font-bold text-slate-900">
+                                      {execPos.position_name}
+                                    </h3>
+                                  </div>
+                                  <span className="text-xs font-semibold text-[#14532D] shrink-0">
+                                    Lihat Detail →
+                                  </span>
+                                </div>
+                                <p className="mt-1.5 text-xs text-slate-600">
+                                  {execPos.purpose || 'Mengkoordinasikan tata kelola dan operasional unit.'}
+                                </p>
+                                <div className="mt-2.5 border-t border-slate-100 pt-2 text-xs text-slate-700">
+                                  Pejabat:{' '}
+                                  <span className="font-semibold text-slate-900">
+                                    {holders.length > 0
+                                      ? holders.map((u) => u.full_name).join(', ')
+                                      : defaultHolder}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          }
+
+                          const allExecScopeIds = executivePositions.map((e) => e.position_id);
+                          const allExecIdx = allExecScopeIds.indexOf(execPos.position_id);
+
+                          return (
+                            <div
+                              key={execPos.position_id}
+                              className={`w-full max-w-md rounded-xl bg-white p-4 text-left ${
+                                isPrimaryManagerCard
+                                  ? 'border-2 border-[#14532D]'
+                                  : 'border border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="font-mono text-[11px] font-semibold text-[#14532D]">
+                                    {execPos.position_code} · {execPos.level}
+                                  </p>
+                                  <h3 className="mt-0.5 truncate text-base font-bold text-slate-900">
+                                    {execPos.position_name}
+                                  </h3>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      tier.length > 1 ? cardIdx === 0 : allExecIdx <= 0
+                                    }
+                                    onClick={() =>
+                                      movePositionOrder(
+                                        execPos.position_id,
+                                        -1,
+                                        tier.length > 1 ? tierIds : allExecScopeIds
+                                      )
+                                    }
+                                    title="Geser naik urutan"
+                                    className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      tier.length > 1
+                                        ? cardIdx === tier.length - 1
+                                        : allExecIdx === allExecScopeIds.length - 1
+                                    }
+                                    onClick={() =>
+                                      movePositionOrder(
+                                        execPos.position_id,
+                                        1,
+                                        tier.length > 1 ? tierIds : allExecScopeIds
+                                      )
+                                    }
+                                    title="Geser turun urutan"
+                                    className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditPosition(execPos)}
+                                    title="Edit detail jabatan"
+                                    className="rounded border border-slate-200 p-1 text-[#14532D] hover:bg-slate-50"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-500">
+                                    Level Hierarki
+                                  </label>
+                                  <select
+                                    value={execPos.level}
+                                    onChange={(e) =>
+                                      updateDraftPosition(execPos.position_id, { level: e.target.value })
+                                    }
+                                    className="mt-0.5 w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-[#14532D] focus:outline-none"
+                                  >
+                                    {POSITION_LEVELS.map((lvl) => (
+                                      <option key={lvl} value={lvl}>
+                                        {lvl}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-500">
+                                    Melapor Ke (Atasan)
+                                  </label>
+                                  <select
+                                    value={execPos.reports_to_position_id}
+                                    onChange={(e) =>
+                                      updateDraftPosition(execPos.position_id, {
+                                        reports_to_position_id: e.target.value,
+                                      })
+                                    }
+                                    className="mt-0.5 w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-[#14532D] focus:outline-none"
+                                  >
+                                    <option value="">Pimpinan Tertinggi (Root)</option>
+                                    {activePositions
+                                      .filter(
+                                        (cand) =>
+                                          cand.position_id !== execPos.position_id &&
+                                          !wouldCreateCycle(
+                                            activePositions,
+                                            execPos.position_id,
+                                            cand.position_id
+                                          )
+                                      )
+                                      .map((cand) => (
+                                        <option key={cand.position_id} value={cand.position_id}>
+                                          {cand.position_name} ({cand.position_code})
+                                        </option>
+                                      ))}
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="h-5 w-px bg-slate-300" aria-hidden="true" />
+                    </React.Fragment>
+                  );
+                })}
+
+                {executiveTiers.length === 0 && (
+                  <div className="h-5 w-px bg-slate-300" aria-hidden="true" />
+                )}
+              </div>
+
               {/* Units Tree Grid */}
               <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
-                {units.map((u) => {
-                  const unitPositions = positions
-                    .filter(
-                      (p) =>
-                        p.unit_id === u.unit_id &&
-                        p.position_id !== topManagerPosition?.position_id
-                    )
-                    .sort((a, b) => levelRank(a.level) - levelRank(b.level));
+                {sortedUnits.map((u, unitIdx) => {
+                  const unitPositionsRaw = activePositions.filter(
+                    (p) => p.unit_id === u.unit_id && !executivePositionIds.has(p.position_id)
+                  );
+                  const unitPosIdSet = new Set(unitPositionsRaw.map((p) => p.position_id));
+                  const childrenByParent = new Map<string, PositionRecord[]>();
+                  const unitRoots: PositionRecord[] = [];
+
+                  for (const pos of sortPositionsList(unitPositionsRaw)) {
+                    if (
+                      pos.reports_to_position_id &&
+                      unitPosIdSet.has(pos.reports_to_position_id)
+                    ) {
+                      const arr = childrenByParent.get(pos.reports_to_position_id) ?? [];
+                      arr.push(pos);
+                      childrenByParent.set(pos.reports_to_position_id, arr);
+                    } else {
+                      unitRoots.push(pos);
+                    }
+                  }
+
+                  // Flatten unit tree safely (DFS with cycle guard) so every position renders cleanly
+                  const flattenedTree: Array<{
+                    pos: PositionRecord;
+                    depth: number;
+                    siblingIds: string[];
+                    siblingIndex: number;
+                  }> = [];
+                  const visitedTree = new Set<string>();
+                  const walkUnitTree = (nodes: PositionRecord[], depth: number) => {
+                    const sibIds = nodes.map((n) => n.position_id);
+                    nodes.forEach((node, idx) => {
+                      if (visitedTree.has(node.position_id)) return;
+                      visitedTree.add(node.position_id);
+                      flattenedTree.push({
+                        pos: node,
+                        depth,
+                        siblingIds: sibIds,
+                        siblingIndex: idx,
+                      });
+                      const kids = sortPositionsList(childrenByParent.get(node.position_id) ?? []);
+                      if (kids.length > 0) {
+                        walkUnitTree(kids, depth + 1);
+                      }
+                    });
+                  };
+                  walkUnitTree(sortPositionsList(unitRoots), 0);
+
+                  // Safety: include any disconnected/cyclic unit positions
+                  const missingInTree = sortPositionsList(
+                    unitPositionsRaw.filter((p) => !visitedTree.has(p.position_id))
+                  );
+                  if (missingInTree.length > 0) {
+                    walkUnitTree(missingInTree, 0);
+                  }
 
                   const unitHead = userMap.get(u.head_user_id);
 
@@ -497,71 +1233,244 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-                        <div>
+                        <div className="min-w-0">
                           <p className="font-mono text-[11px] font-semibold text-[#14532D]">
                             {u.unit_code} · {u.status}
                           </p>
-                          <h4 className="mt-0.5 text-sm font-bold text-slate-900">{u.unit_name}</h4>
+                          <h4 className="mt-0.5 truncate text-sm font-bold text-slate-900">
+                            {u.unit_name}
+                          </h4>
                           <p className="mt-1 text-[11px] text-slate-500">
                             Head: {unitHead?.full_name || 'Belum ditetapkan'}
                           </p>
                         </div>
-                        {canManageOrg && (isSuperAdmin || session.user?.unit_id === u.unit_id) && (
-                          <button
-                            type="button"
-                            onClick={() => openCreatePosition(u.unit_id)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                            title="Tambah jabatan di unit ini"
-                          >
-                            <Plus className="h-3 w-3" />
-                            <span>Jabatan</span>
-                          </button>
-                        )}
+                        <div className="flex items-center gap-1 shrink-0">
+                          {hierarchyEditMode && isSuperAdmin ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={unitIdx === 0}
+                                onClick={() => moveUnitOrder(u.unit_id, -1)}
+                                title="Geser unit ke kiri/atas"
+                                className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                              >
+                                <ArrowLeft className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={unitIdx === sortedUnits.length - 1}
+                                onClick={() => moveUnitOrder(u.unit_id, 1)}
+                                title="Geser unit ke kanan/bawah"
+                                className="rounded border border-slate-200 p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                              >
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            canManageOrg &&
+                            (isSuperAdmin || session.user?.unit_id === u.unit_id) && (
+                              <button
+                                type="button"
+                                onClick={() => openCreatePosition(u.unit_id)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                title="Tambah jabatan di unit ini"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>Jabatan</span>
+                              </button>
+                            )
+                          )}
+                        </div>
                       </div>
 
                       <div className="mt-4 space-y-2.5 flex-1">
-                        {unitPositions.length === 0 ? (
-                          <p className="text-xs text-slate-400">Belum ada jabatan terdaftar pada unit ini.</p>
+                        {flattenedTree.length === 0 ? (
+                          <p className="text-xs text-slate-400">
+                            Belum ada jabatan terdaftar pada unit ini.
+                          </p>
                         ) : (
-                          unitPositions.map((pos) => {
+                          flattenedTree.map(({ pos, depth, siblingIds, siblingIndex }) => {
                             const holders = activeUsersByPosition.get(pos.position_id) ?? [];
                             const jdCount = jds.filter((j) => j.position_id === pos.position_id).length;
                             const bpCount = bps.filter((b) => b.position_id === pos.position_id).length;
-                            const isSubordinate =
-                              pos.level !== 'Unit Head' && pos.reports_to_position_id !== topManagerPosition?.position_id;
+                            const superior = posMap.get(pos.reports_to_position_id);
+                            const indentPx = Math.min(depth, 3) * 14;
+
+                            if (!hierarchyEditMode) {
+                              return (
+                                <div key={pos.position_id} style={{ paddingLeft: `${indentPx}px` }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedPosition(pos)}
+                                    className="w-full rounded-lg border border-slate-200 bg-[#F4F6F5]/70 p-3 text-left transition-colors hover:border-[#14532D] hover:bg-emerald-50/30"
+                                  >
+                                    <div className="flex items-start justify-between gap-2">
+                                      <div className="min-w-0">
+                                        <p className="font-mono text-[10px] font-semibold text-slate-500 flex items-center gap-1">
+                                          {depth > 0 && (
+                                            <CornerDownRight className="h-3 w-3 text-slate-400 shrink-0" />
+                                          )}
+                                          <span>
+                                            {pos.position_code} · {pos.level}
+                                            {pos.status === 'Nonaktif' ? ' · Nonaktif' : ''}
+                                          </span>
+                                        </p>
+                                        <p className="truncate text-xs font-bold text-slate-900">
+                                          {pos.position_name}
+                                        </p>
+                                        {superior && (
+                                          <p className="mt-0.5 truncate text-[10px] text-slate-500">
+                                            Melapor ke: {superior.position_name}
+                                          </p>
+                                        )}
+                                      </div>
+                                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                                    </div>
+                                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                                      <span className="truncate">
+                                        {holders.length > 0
+                                          ? holders.map((h) => h.full_name).join(', ')
+                                          : 'Posisi kosong'}
+                                      </span>
+                                      <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
+                                        {jdCount} JD · {bpCount} BP
+                                      </span>
+                                    </div>
+                                  </button>
+                                </div>
+                              );
+                            }
 
                             return (
-                              <button
-                                key={pos.position_id}
-                                type="button"
-                                onClick={() => setSelectedPosition(pos)}
-                                className={`w-full rounded-lg border border-slate-200 bg-[#F4F6F5]/70 p-3 text-left transition-colors hover:border-[#14532D] hover:bg-emerald-50/30 ${
-                                  isSubordinate ? 'ml-3 w-[calc(100%-0.75rem)]' : ''
-                                }`}
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0">
-                                    <p className="font-mono text-[10px] font-semibold text-slate-500">
-                                      {pos.position_code} · {pos.level}
-                                      {pos.status === 'Nonaktif' ? ' · Nonaktif' : ''}
-                                    </p>
-                                    <p className="truncate text-xs font-bold text-slate-900">
-                                      {pos.position_name}
-                                    </p>
+                              <div key={pos.position_id} style={{ paddingLeft: `${indentPx}px` }}>
+                                <div className="w-full rounded-lg border border-slate-300 bg-[#F4F6F5] p-3 text-left">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="font-mono text-[10px] font-semibold text-slate-500 flex items-center gap-1">
+                                        {depth > 0 && (
+                                          <CornerDownRight className="h-3 w-3 text-slate-400 shrink-0" />
+                                        )}
+                                        <span>
+                                          {pos.position_code} · {pos.level}
+                                        </span>
+                                      </p>
+                                      <p className="truncate text-xs font-bold text-slate-900">
+                                        {pos.position_name}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <button
+                                        type="button"
+                                        disabled={siblingIndex <= 0}
+                                        onClick={() =>
+                                          movePositionOrder(pos.position_id, -1, siblingIds)
+                                        }
+                                        title="Geser naik"
+                                        className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                                      >
+                                        <ArrowUp className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={siblingIndex >= siblingIds.length - 1}
+                                        onClick={() =>
+                                          movePositionOrder(pos.position_id, 1, siblingIds)
+                                        }
+                                        title="Geser turun"
+                                        className="rounded border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                                      >
+                                        <ArrowDown className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditPosition(pos)}
+                                        title="Edit detail jabatan"
+                                        className="rounded border border-slate-200 bg-white p-1 text-[#14532D] hover:bg-slate-50"
+                                      >
+                                        <Edit3 className="h-3 w-3" />
+                                      </button>
+                                    </div>
                                   </div>
-                                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+
+                                  <div className="mt-2.5 space-y-1.5">
+                                    <div>
+                                      <label className="block text-[10px] font-semibold text-slate-500">
+                                        Melapor Ke (Atasan)
+                                      </label>
+                                      <select
+                                        value={pos.reports_to_position_id}
+                                        onChange={(e) =>
+                                          updateDraftPosition(pos.position_id, {
+                                            reports_to_position_id: e.target.value,
+                                          })
+                                        }
+                                        className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-800 focus:border-[#14532D] focus:outline-none"
+                                      >
+                                        <option value="">Pimpinan Tertinggi (Root)</option>
+                                        {activePositions
+                                          .filter(
+                                            (cand) =>
+                                              cand.position_id !== pos.position_id &&
+                                              !wouldCreateCycle(
+                                                activePositions,
+                                                pos.position_id,
+                                                cand.position_id
+                                              )
+                                          )
+                                          .map((cand) => (
+                                            <option key={cand.position_id} value={cand.position_id}>
+                                              {cand.position_name} (
+                                              {unitMap.get(cand.unit_id)?.unit_code || cand.unit_id})
+                                            </option>
+                                          ))}
+                                      </select>
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500">
+                                          Level
+                                        </label>
+                                        <select
+                                          value={pos.level}
+                                          onChange={(e) =>
+                                            updateDraftPosition(pos.position_id, {
+                                              level: e.target.value,
+                                            })
+                                          }
+                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-800 focus:border-[#14532D] focus:outline-none"
+                                        >
+                                          {POSITION_LEVELS.map((lvl) => (
+                                            <option key={lvl} value={lvl}>
+                                              {lvl}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                      <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500">
+                                          Unit
+                                        </label>
+                                        <select
+                                          value={pos.unit_id}
+                                          onChange={(e) =>
+                                            updateDraftPosition(pos.position_id, {
+                                              unit_id: e.target.value,
+                                            })
+                                          }
+                                          className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-[11px] text-slate-800 focus:border-[#14532D] focus:outline-none"
+                                        >
+                                          {sortedUnits.map((unitOpt) => (
+                                            <option key={unitOpt.unit_id} value={unitOpt.unit_id}>
+                                              {unitOpt.unit_code}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
-                                  <span className="truncate">
-                                    {holders.length > 0
-                                      ? holders.map((h) => h.full_name).join(', ')
-                                      : 'Posisi kosong'}
-                                  </span>
-                                  <span className="font-mono text-[10px] text-slate-500 shrink-0 tabular-nums">
-                                    {jdCount} JD · {bpCount} BP
-                                  </span>
-                                </div>
-                              </button>
+                              </div>
                             );
                           })
                         )}
@@ -714,7 +1623,13 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                             </td>
                             <td className="py-3 pr-4 text-xs text-slate-600">{p.level}</td>
                             <td className="py-3 pr-4 text-xs text-slate-600">
-                              {superior ? superior.position_name : 'Pimpinan Tertinggi'}
+                              {superior
+                                ? superior.position_name
+                                : p.position_id === topManagerPosition?.position_id
+                                  ? 'Deputy General Manager'
+                                  : p.position_id === deputyGmPosition?.position_id
+                                    ? 'Direktur'
+                                    : 'Pimpinan Tertinggi'}
                             </td>
                             <td className="py-3 pr-4 text-xs text-slate-700">
                               {holders.length > 0 ? holders.map((h) => h.full_name).join(', ') : '-'}
@@ -866,14 +1781,31 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                   {selectedPosition.position_name}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPosition(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
-                aria-label="Tutup detail jabatan"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {canManageOrg &&
+                  (isSuperAdmin || selectedPosition.unit_id === session.user?.unit_id) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = selectedPosition;
+                        setSelectedPosition(null);
+                        openEditPosition(target);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Ubah Posisi</span>
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedPosition(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                  aria-label="Tutup detail jabatan"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 space-y-5 overflow-y-auto p-6">
@@ -888,7 +1820,11 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                   <p className="text-[11px] font-semibold text-slate-500">Jabatan Atasan</p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900">
                     {posMap.get(selectedPosition.reports_to_position_id)?.position_name ||
-                      'Pimpinan Tertinggi GA'}
+                      (selectedPosition.position_id === topManagerPosition?.position_id
+                        ? 'Deputy General Manager (Andini Fitriani)'
+                        : selectedPosition.position_id === deputyGmPosition?.position_id
+                          ? 'Direktur (Mustafa Kamil)'
+                          : 'Pimpinan Tertinggi Lazuardi')}
                   </p>
                 </div>
                 <div className="sm:col-span-2">
@@ -1167,10 +2103,11 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                     onChange={(e) => setPosLevel(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
                   >
-                    <option value="Manager">Manager</option>
-                    <option value="Unit Head">Unit Head</option>
-                    <option value="Koordinator">Koordinator</option>
-                    <option value="Staff">Staff</option>
+                    {POSITION_LEVELS.map((lvl) => (
+                      <option key={lvl} value={lvl}>
+                        {lvl}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -1192,9 +2129,14 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                   onChange={(e) => setPosSuperiorId(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-[#14532D] focus:outline-none"
                 >
-                  <option value="">Pimpinan Tertinggi (GA Manager)</option>
+                  <option value="">Pimpinan Tertinggi (Root / Tanpa Atasan)</option>
                   {positions
-                    .filter((p) => !editingPos || p.position_id !== editingPos.position_id)
+                    .filter(
+                      (p) =>
+                        !editingPos ||
+                        (p.position_id !== editingPos.position_id &&
+                          !wouldCreateCycle(positions, editingPos.position_id, p.position_id))
+                    )
                     .map((p) => (
                       <option key={p.position_id} value={p.position_id}>
                         {p.position_name} ({unitMap.get(p.unit_id)?.unit_code || p.unit_id})

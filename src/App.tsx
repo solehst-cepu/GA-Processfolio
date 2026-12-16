@@ -279,9 +279,7 @@ export default function App() {
 
     try {
       const s = await api.getSession();
-      if (s.spreadsheetId) {
-        setClientSpreadsheetId(s.spreadsheetId);
-      }
+      setClientSpreadsheetId(s.spreadsheetId || null);
       setSession(s);
       setNeedsAuth(false);
       setAuthError(null);

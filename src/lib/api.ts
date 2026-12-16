@@ -271,6 +271,7 @@ export const api = {
       unit_name: string;
       head_user_id: string;
       description: string;
+      hierarchy_order: string;
       status: string;
     }>
   ) =>
@@ -287,6 +288,7 @@ export const api = {
     position_name: string;
     level: string;
     reports_to_position_id: string;
+    hierarchy_order?: string;
     purpose?: string;
   }) =>
     apiRequest<{ position: PositionRecord }>('/api/positions', {
@@ -302,6 +304,7 @@ export const api = {
       position_name: string;
       level: string;
       reports_to_position_id: string;
+      hierarchy_order: string;
       purpose: string;
       status: string;
     }>
@@ -320,6 +323,34 @@ export const api = {
       jobDescriptions: JobDescriptionRecord[];
       businessProcesses: BusinessProcessRecord[];
     }>('/api/organization/structure'),
+
+  initExecutiveHierarchy: () =>
+    apiRequest<{
+      ok: boolean;
+      createdCount: number;
+      directorPositionId: string;
+      deputyGmPositionId: string;
+    }>('/api/organization/hierarchy/init-executives', {
+      method: 'POST',
+    }),
+
+  updateOrganizationHierarchy: (payload: {
+    units?: Array<{ unit_id: string; hierarchy_order: string }>;
+    positions?: Array<{
+      position_id: string;
+      unit_id?: string;
+      level?: string;
+      reports_to_position_id?: string;
+      hierarchy_order?: string;
+    }>;
+  }) =>
+    apiRequest<{ ok: boolean; updatedUnits: number; updatedPositions: number }>(
+      '/api/organization/hierarchy',
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
 
   getAssignments: () => apiRequest<{ assignments: EmployeeAssignmentRecord[] }>('/api/assignments'),
 
