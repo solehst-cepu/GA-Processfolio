@@ -280,6 +280,11 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  deleteUnit: (unitId: string) =>
+    apiRequest<{ ok: boolean; unit_id: string }>(`/api/units/${encodeURIComponent(unitId)}`, {
+      method: 'DELETE',
+    }),
+
   getPositions: () => apiRequest<{ positions: PositionRecord[] }>('/api/positions'),
 
   createPosition: (payload: {
@@ -313,6 +318,14 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  deletePosition: (positionId: string) =>
+    apiRequest<{ ok: boolean; position_id: string; reparentedChildrenCount?: number }>(
+      `/api/positions/${encodeURIComponent(positionId)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
 
   getOrganizationStructure: () =>
     apiRequest<{

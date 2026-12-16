@@ -1363,6 +1363,104 @@ export function createApiRouter(): Router {
     }
   });
 
+  router.delete('/units/:unitId', requireGoogleAuth, requireRegisteredUser, async (req, res) => {
+    try {
+      const ctx = req.authCtx!;
+      if (ctx.role !== 'SUPER_ADMIN') {
+        res.status(403).json({ error: 'Hanya Super Admin yang berhak menghapus unit.' });
+        return;
+      }
+
+      const unitId = String(req.params.unitId ?? '').trim();
+      if (!unitId) {
+        res.status(400).json({ error: 'Unit ID tidak valid.' });
+        return;
+      }
+
+      const data = await batchGetSheets(ctx.accessToken, ctx.spreadsheetId!, [
+        'UNITS',
+        'POSITIONS',
+        'USERS',
+        'BUSINESS_PROCESSES',
+        'SOP_DOCUMENTS',
+      ]);
+
+      const allUnits = (data['UNITS'] ?? []) as unknown as UnitRecord[];
+      const target = allUnits.find((u) => u.unit_id === unitId);
+      if (!target) {
+        res.status(404).json({ error: 'Unit tidak ditemukan.' });
+        return;
+      }
+
+      const remainingUnits = allUnits.filter((u) => u.unit_id !== unitId && u.status !== 'Archived');
+      if (remainingUnits.length === 0) {
+        res.status(400).json({ error: 'Minimal harus terdapat satu unit di sistem.' });
+        return;
+      }
+
+      const activeUsers = ((data['USERS'] ?? []) as unknown as UserRecord[]).filter(
+        (u) => u.unit_id === unitId && u.status === 'Aktif'
+      );
+      if (activeUsers.length > 0) {
+        res.status(400).json({
+          error: `Unit ${target.unit_name} masih memiliki ${activeUsers.length} personel aktif. Pindahkan unit personel terlebih dahulu sebelum menghapus unit.`,
+        });
+        return;
+      }
+
+      const unitPositions = ((data['POSITIONS'] ?? []) as unknown as PositionRecord[]).filter(
+        (p) => p.unit_id === unitId && p.status !== 'Archived'
+      );
+      if (unitPositions.length > 0) {
+        res.status(400).json({
+          error: `Unit ${target.unit_name} masih memiliki ${unitPositions.length} jabatan terkait. Hapus atau pindahkan jabatan ke unit lain terlebih dahulu.`,
+        });
+        return;
+      }
+
+      const unitBps = ((data['BUSINESS_PROCESSES'] ?? []) as unknown as BusinessProcessRecord[]).filter(
+        (b) => b.unit_id === unitId && b.status !== 'Archived'
+      );
+      const unitSops = ((data['SOP_DOCUMENTS'] ?? []) as unknown as Array<{ unit_id?: string; status?: string }>).filter(
+        (s) => s.unit_id === unitId && s.status !== 'Archived'
+      );
+      if (unitBps.length > 0 || unitSops.length > 0) {
+        res.status(400).json({
+          error: `Unit ${target.unit_name} masih terhubung dengan ${unitBps.length} Business Process dan ${unitSops.length} SOP aktif.`,
+        });
+        return;
+      }
+
+      await replaceRowsByField(
+        ctx.accessToken,
+        ctx.spreadsheetId!,
+        'UNITS',
+        'unit_id',
+        unitId,
+        []
+      );
+
+      await writeAuditLog(ctx.accessToken, ctx.spreadsheetId!, {
+        actorUserId: ctx.userRecord!.user_id,
+        actorEmail: ctx.identity.email,
+        actorRole: ctx.role!,
+        action: 'DELETE_UNIT',
+        entityType: 'UNIT',
+        entityId: unitId,
+        unitId,
+        summary: `Super Admin menghapus permanen unit ${target.unit_name} (${target.unit_code})`,
+        details: {
+          deleted_unit_code: target.unit_code,
+          deleted_unit_name: target.unit_name,
+        },
+      });
+
+      res.json({ ok: true, unit_id: unitId });
+    } catch (err) {
+      sendRouteError(res, err, 'Gagal menghapus unit.');
+    }
+  });
+
   // 7. Positions CRUD
   router.get('/positions', requireGoogleAuth, requireRegisteredUser, async (req, res) => {
     try {
@@ -1539,6 +1637,105 @@ export function createApiRouter(): Router {
       res.json({ position: updated });
     } catch (err) {
       sendRouteError(res, err, 'Gagal memperbarui jabatan.');
+    }
+  });
+
+  router.delete('/positions/:positionId', requireGoogleAuth, requireRegisteredUser, async (req, res) => {
+    try {
+      const ctx = req.authCtx!;
+      if (ctx.role !== 'SUPER_ADMIN') {
+        res.status(403).json({ error: 'Hanya Super Admin yang berhak menghapus jabatan.' });
+        return;
+      }
+
+      const positionId = String(req.params.positionId ?? '').trim();
+      if (!positionId) {
+        res.status(400).json({ error: 'Position ID tidak valid.' });
+        return;
+      }
+
+      const data = await batchGetSheets(ctx.accessToken, ctx.spreadsheetId!, [
+        'POSITIONS',
+        'USERS',
+        'EMPLOYEE_ASSIGNMENTS',
+      ]);
+
+      const positions = (data['POSITIONS'] ?? []) as unknown as PositionRecord[];
+      const target = positions.find((p) => p.position_id === positionId);
+      if (!target) {
+        res.status(404).json({ error: 'Jabatan tidak ditemukan.' });
+        return;
+      }
+
+      const activeUsers = ((data['USERS'] ?? []) as unknown as UserRecord[]).filter(
+        (u) => u.position_id === positionId && u.status === 'Aktif'
+      );
+      const activeAssignments = (
+        (data['EMPLOYEE_ASSIGNMENTS'] ?? []) as unknown as EmployeeAssignmentRecord[]
+      ).filter((a) => a.position_id === positionId && a.status === 'Aktif');
+
+      if (activeUsers.length > 0 || activeAssignments.length > 0) {
+        const names = activeUsers.map((u) => u.full_name).filter(Boolean).join(', ');
+        res.status(400).json({
+          error: `Jabatan ${target.position_name} masih ditempati personel aktif${names ? ` (${names})` : ''}. Pindahkan atau akhiri penempatan personel terlebih dahulu sebelum menghapus jabatan.`,
+        });
+        return;
+      }
+
+      // Automatically reparent any direct subordinate positions to the deleted position's superior
+      const now = new Date().toISOString();
+      const children = positions.filter(
+        (p) => p.position_id !== positionId && p.reports_to_position_id === positionId
+      );
+      if (children.length > 0) {
+        await batchUpdateSheetRowsById(
+          ctx.accessToken,
+          ctx.spreadsheetId!,
+          'POSITIONS',
+          'position_id',
+          children.map((child) => ({
+            id: child.position_id,
+            patch: {
+              reports_to_position_id: target.reports_to_position_id || '',
+              updated_at: now,
+              updated_by: ctx.identity.email,
+            },
+          }))
+        );
+      }
+
+      await replaceRowsByField(
+        ctx.accessToken,
+        ctx.spreadsheetId!,
+        'POSITIONS',
+        'position_id',
+        positionId,
+        []
+      );
+
+      await writeAuditLog(ctx.accessToken, ctx.spreadsheetId!, {
+        actorUserId: ctx.userRecord!.user_id,
+        actorEmail: ctx.identity.email,
+        actorRole: ctx.role!,
+        action: 'DELETE_POSITION',
+        entityType: 'POSITION',
+        entityId: positionId,
+        unitId: target.unit_id,
+        summary: `Super Admin menghapus permanen jabatan ${target.position_name} (${target.position_code})`,
+        details: {
+          deleted_position_code: target.position_code,
+          deleted_position_name: target.position_name,
+          reparented_children: children.map((c) => c.position_id),
+        },
+      });
+
+      res.json({
+        ok: true,
+        position_id: positionId,
+        reparentedChildrenCount: children.length,
+      });
+    } catch (err) {
+      sendRouteError(res, err, 'Gagal menghapus jabatan.');
     }
   });
 

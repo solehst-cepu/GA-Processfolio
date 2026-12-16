@@ -17,6 +17,7 @@ import {
   Plus,
   Power,
   RotateCcw,
+  Trash2,
   UserCheck,
   Users,
   X,
@@ -92,8 +93,11 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
     open: boolean;
     title: string;
     message: string;
+    tone?: 'danger' | 'primary';
+    confirmLabel?: string;
     onConfirm: () => Promise<void>;
   } | null>(null);
+  const [confirmLoading, setConfirmLoading] = useState(false);
 
   const [saving, setSaving] = useState(false);
 
@@ -594,6 +598,25 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
     });
   };
 
+  const handleDeleteUnit = (u: UnitRecord) => {
+    if (!isSuperAdmin) return;
+    setConfirmState({
+      open: true,
+      title: `Hapus Unit ${u.unit_name}?`,
+      message: `Unit ${u.unit_name} (${u.unit_code}) akan dihapus permanen dari database. Pastikan tidak ada personel aktif, jabatan, atau dokumen proses aktif yang masih tertaut pada unit ini.`,
+      tone: 'danger',
+      confirmLabel: 'Hapus Permanen',
+      onConfirm: async () => {
+        await api.deleteUnit(u.unit_id);
+        if (hierarchyEditMode) {
+          setDraftUnits((prev) => prev.filter((item) => item.unit_id !== u.unit_id));
+        }
+        onToast(`Unit ${u.unit_name} berhasil dihapus.`);
+        await loadData();
+      },
+    });
+  };
+
   // Position handlers
   const openCreatePosition = (defaultUnitId?: string) => {
     setEditingPos(null);
@@ -671,6 +694,37 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
       onConfirm: async () => {
         await api.updatePosition(p.position_id, { status: nextStatus });
         onToast(`Jabatan ${p.position_name} berstatus ${nextStatus}.`);
+        await loadData();
+      },
+    });
+  };
+
+  const handleDeletePosition = (p: PositionRecord) => {
+    if (!isSuperAdmin) return;
+    setConfirmState({
+      open: true,
+      title: `Hapus Jabatan ${p.position_name}?`,
+      message: `Jabatan ${p.position_name} (${p.position_code}) akan dihapus permanen dari database. Jabatan bawahan langsung (jika ada) akan otomatis diarahkan ke atasan jabatan ini, dan pastikan tidak ada personel aktif pada jabatan ini.`,
+      tone: 'danger',
+      confirmLabel: 'Hapus Jabatan',
+      onConfirm: async () => {
+        const res = await api.deletePosition(p.position_id);
+        if (hierarchyEditMode) {
+          setDraftPositions((prev) =>
+            prev
+              .filter((item) => item.position_id !== p.position_id)
+              .map((item) =>
+                item.reports_to_position_id === p.position_id
+                  ? { ...item, reports_to_position_id: p.reports_to_position_id || '' }
+                  : item
+              )
+          );
+        }
+        onToast(
+          res.reparentedChildrenCount && res.reparentedChildrenCount > 0
+            ? `Jabatan ${p.position_name} dihapus (${res.reparentedChildrenCount} jabatan bawahan otomatis disesuaikan atasannya).`
+            : `Jabatan ${p.position_name} berhasil dihapus.`
+        );
         await loadData();
       },
     });
@@ -1097,6 +1151,14 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                                   >
                                     <Edit3 className="h-3.5 w-3.5" />
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePosition(execPos)}
+                                    title="Hapus jabatan"
+                                    className="rounded border border-red-200 p-1 text-red-700 hover:bg-red-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
                                 </div>
                               </div>
 
@@ -1265,6 +1327,14 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                               >
                                 <ArrowRight className="h-3.5 w-3.5" />
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteUnit(u)}
+                                title="Hapus unit"
+                                className="rounded border border-red-200 p-1 text-red-700 hover:bg-red-50"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </>
                           ) : (
                             canManageOrg &&
@@ -1388,6 +1458,14 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                                         className="rounded border border-slate-200 bg-white p-1 text-[#14532D] hover:bg-slate-50"
                                       >
                                         <Edit3 className="h-3 w-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeletePosition(pos)}
+                                        title="Hapus jabatan"
+                                        className="rounded border border-red-200 bg-white p-1 text-red-700 hover:bg-red-50"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
                                       </button>
                                     </div>
                                   </div>
@@ -1544,14 +1622,24 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                               </button>
                             )}
                             {isSuperAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleUnitStatus(u)}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <Power className="h-3 w-3" />
-                                <span>{u.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}</span>
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleUnitStatus(u)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Power className="h-3 w-3" />
+                                  <span>{u.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteUnit(u)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>Hapus</span>
+                                </button>
+                              </>
                             )}
                           </div>
                         </div>
@@ -1652,6 +1740,15 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                                   >
                                     {p.status === 'Aktif' ? 'Nonaktifkan' : 'Aktifkan'}
                                   </button>
+                                  {isSuperAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeletePosition(p)}
+                                      className="text-xs font-semibold text-red-700 hover:underline"
+                                    >
+                                      Hapus
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -1797,6 +1894,20 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
                       <span>Ubah Posisi</span>
                     </button>
                   )}
+                {isSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedPosition;
+                      setSelectedPosition(null);
+                      handleDeletePosition(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Hapus</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedPosition(null)}
@@ -2278,12 +2389,30 @@ export const OrganizationView: React.FC<OrganizationViewProps> = ({
         open={Boolean(confirmState?.open)}
         title={confirmState?.title || ''}
         description={confirmState?.message || ''}
-        confirmLabel="Ya, Lanjutkan"
-        onCancel={() => setConfirmState(null)}
+        tone={confirmState?.tone || 'primary'}
+        confirmLabel={confirmState?.confirmLabel || 'Ya, Lanjutkan'}
+        loading={confirmLoading}
+        onCancel={() => {
+          if (!confirmLoading) setConfirmState(null);
+        }}
         onConfirm={() => {
           const fn = confirmState?.onConfirm;
-          setConfirmState(null);
-          if (fn) void fn();
+          if (!fn) {
+            setConfirmState(null);
+            return;
+          }
+          setConfirmLoading(true);
+          void fn()
+            .then(() => {
+              setConfirmState(null);
+            })
+            .catch((err) => {
+              onToast(err instanceof Error ? err.message : 'Operasi gagal diproses.', 'error');
+              setConfirmState(null);
+            })
+            .finally(() => {
+              setConfirmLoading(false);
+            });
         }}
       />
     </div>
